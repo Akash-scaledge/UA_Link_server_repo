@@ -1,0 +1,7 @@
+// Files are found through the Makefile +incdir+ paths:
+//   ualink_tl_transaction.sv        -> src/
+//   ualink_tl_tx_flit_transactor.sv -> Transaction_Layer/ualink_tl_tx_flit_transactor/
+//   ualink_tl_env.sv                -> Transaction_Layer/ualink_tl_env/
+`include "ualink_tl_transaction.sv"
+`include "ualink_tl_tx_flit_transactor.sv"
+`include "ualink_tl_env.sv"

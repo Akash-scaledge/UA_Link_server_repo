@@ -1,0 +1,147 @@
+//README
+
+ualink_include
+    |
+    -define
+    |    |
+    |    -ualink_upli_defines.sv
+    |
+    -includes
+    |    |
+    |    -ualink_src.incl
+    |    -ualink_intfs.incl
+    |    -ualink_upli_src.incl
+    |    -ualink_tl_src.incl
+    |    -ualink_dl_src.incl
+    |
+    -interface
+    |    | 
+    |    -ualink_upli_interface.sv
+    |    -ualink_upli_orignator_interface.sv
+    |    -ualink_upli_completor_interface.sv
+    |    -ualink_upli_assertions.sv
+    |   
+    -package
+    |     |
+    |     -ualink_pkg.sv
+    |     -ualink_enum_pkg.sv
+    
+ualink_upli_orignator
+    |
+    -ualink_upli_orignator_driver.sv
+    -ualink_upli_orignator_driver_callbacks.sv
+    -ualink_orignator_monitor.sv
+
+ualink_upli_orignator_agent
+    |
+    -ualink_upli_orignator_agent.sv  
+
+ualink_upli_completor
+    |
+    -ualink_upli_completor_driver.sv
+    -ualink_upli_completor_driver_callbacks.sv
+    -ualink_upli_completor_monitor.sv
+
+ualink_upli_completor_agent 
+    |
+    -ualink_upli_completor_agent.sv
+
+ualink_tl_tx
+    |
+    -ualink_tl_tx_driver.sv
+    -ualink_tl_tx_driver_callbacks.sv
+    -ualink_tl_tx_monitor.sv
+
+ualink_tl_tx_agent 
+    |
+    -ualink_tl_tx_agent.sv
+
+ualink_tl_rx
+    |
+    -ualink_tl_rx_driver.sv
+    -ualink_tl_rx_driver_callbacks.sv
+    -ualink_tl_rx_monitor.sv
+
+ualink_tl_rx_agent 
+    |
+    -ualink_tl_rx_agent.sv
+
+ualink_dl_tx
+    |
+    -ualink_dl_tx_driver.sv
+    -ualink_dl_tx_driver_callbacks.sv
+    -ualink_dl_tx_monitor.sv
+
+ualink_dl_tx_agent 
+    |
+    -ualink_dl_tx_agent.sv
+
+ualink_dl_rx
+    |
+    -ualink_dl_rx_driver.sv
+    -ualink_dl_rx_driver_callbacks.sv
+    -ualink_dl_rx_monitor.sv
+
+ualink_dl_rx_agent 
+    |
+    -ualink_dl_rx_agent.sv
+
+ualink_tl_env
+    |
+    -ualink_tl_base_env.sv
+    -ualink_tl_base_sequence.sv 
+
+ualink_dl_env
+    |
+    -ualink_dl_base_env.sv
+    -ualink_dl_base_sequence.sv 
+
+ualink_device_env
+    |
+    -ualink_device_base_env.sv
+    -ualink_device_base_sequence.sv 
+
+src
+    |
+    -ualink_config.sv
+    -ualink_upli_config.sv
+    -ualink_tl_config.sv
+    -ualink_dl_config.sv
+    -ualink_upli_checker.sv
+    -ualink_upli_orignator_sequencer.sv
+    -ualink_upli_orignator_transaction.sv
+    -ualink_scoreboard.sv
+    -ualink_upli_completor_sequencer.sv
+    -ualink_upli_completor_transaction.sv
+    -ualink_upli_transaction.sv
+
+ualink_tests/sverilog
+    |
+    -tb_ualink_upli_back_to_back_sys
+    |      |
+    |      -env
+    |      |  |
+    |      |  -ualink_upli_cust_config.sv
+    |      |  -ualink_upli_env.sv
+    |      |  
+    |      -hdl
+    |      |  |
+    |      |  -ualink_upli_hdl_wrapper.sv
+    |      |  
+    |      -include
+    |      |  |
+    |      |  -ualink_upli_user_defines.sv
+    |      |  
+    |      -run
+    |      |  |
+    |      |  -Makefile
+    |      |  
+    |      -test
+    |      |  |
+    |      |  -ualink_base_test.sv
+    |      |  -ualink_reset_test.sv
+    |      |  -ualink_sanity_test.sv
+    |      |  
+    |      -top
+    |      |  |
+    |      |  -ualink_top.sv
