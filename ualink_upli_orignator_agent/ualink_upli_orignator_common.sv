@@ -117,12 +117,11 @@ endtask: sample_reset_signal
 
 // ===================================================================
 task ualink_upli_orignator_common::sample_interface_handshake_signals();
-
-  forever @(`ORIG_MON_CB.orig_clk_req, `ORIG_MON_CB.comp_clk_ack, `ORIG_MON_CB.comp_clk_req, `ORIG_MON_CB.orig_clk_ack) begin
+  // [hndshk] clock-sampled so no edge is missed
+  forever @(`ORIG_MON_CB) begin
     is_orig_if_handshake_done = `ORIG_MON_CB.orig_clk_req && `ORIG_MON_CB.comp_clk_ack;
     is_comp_if_handshake_done = `ORIG_MON_CB.comp_clk_req && `ORIG_MON_CB.orig_clk_ack;
   end
-
 endtask: sample_interface_handshake_signals
 // ===================================================================
 task ualink_upli_orignator_common::sample_req_channel_credit();

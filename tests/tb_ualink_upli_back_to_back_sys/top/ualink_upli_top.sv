@@ -58,7 +58,9 @@ module ualink_upli_top;
 
     // Hold reset low, then deassert
     #upli_reset_deassert_delay;
-    upli_resetn = 1'b1;
+    // [orig-data] sync reset: de-assert on a UPLIClk edge (spec 4.1)
+    @(posedge upli_clk);
+    upli_resetn <= 1'b1;
   end
 
   // --------------------------------------------------------------------------
@@ -105,6 +107,11 @@ module ualink_upli_top;
     $fsdbDumpvars(0, ualink_upli_top);
     $fsdbDumpMDA();
     $fsdbDumpSVA();
+    `endif
+
+    `ifdef DUMP_VPD
+    $vcdplusfile("upli.vpd");
+    $vcdpluson(0, ualink_upli_top);
     `endif
 
   end

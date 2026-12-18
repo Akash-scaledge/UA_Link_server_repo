@@ -79,6 +79,9 @@ class ualink_upli_orignator_active_common #(
    */
   extern virtual task drive_orig_data_channel();
 
+  // [orig-data] drives every OrigData beat of one Write/Atomic, beat 0 with ReqVld
+  extern virtual task drive_orig_data_beats(ualink_upli_orignator_transaction xact);
+
   /**
    * drive_wr_rsp_credits to drive write response channel credit signals
    */
@@ -135,7 +138,13 @@ endtask: start
 
 // ==================================================================
 task ualink_upli_orignator_active_common::async_init_signals();
-
+  // [hndshk] async_init: inactive values while reset is asserted (spec 4.1)
+  `ORIG_DRV_CB.orig_clk_req          <= 1'b0;
+  `ORIG_DRV_CB.orig_clk_ack          <= 1'b0;
+  `ORIG_DRV_CB.req_valid             <= 1'b0;
+  `ORIG_DRV_CB.orig_data_vld         <= 1'b0;
+  `ORIG_DRV_CB.wr_rsp_credit_vld     <= '0;
+  `ORIG_DRV_CB.rd_rsp_credit_vld     <= '0;
 endtask: async_init_signals
 
 // ==================================================================
@@ -185,19 +194,20 @@ endfunction: drive_xact
 
 // ==================================================================
 task ualink_upli_orignator_active_common::interface_connection_handshake();
-
+  // [hndshk] orig handshake: *ClkReq no earlier than one cycle after reset
+  // de-assertion (spec 4.1). Originator must not wait for the Completer (4.3).
+  @(`ORIG_DRV_CB);
   fork
-    begin
-      `ORIG_DRV_CB.orig_clk_req <= 1;
-      wait (`ORIG_DRV_CB.comp_clk_ack == 1);
+    begin // Originator -> Completer connection request
+      `ORIG_DRV_CB.orig_clk_req <= 1'b1;
+      wait (`ORIG_DRV_CB.comp_clk_ack == 1'b1);
     end
-
-    begin
-      wait(`ORIG_DRV_CB.comp_clk_req == 1);
-      `ORIG_DRV_CB.orig_clk_ack <= 1;
+    begin // acknowledge Completer -> Originator connection
+      wait (`ORIG_DRV_CB.comp_clk_req == 1'b1);
+      `ORIG_DRV_CB.orig_clk_ack <= 1'b1;
     end
   join
-
+  `uvm_info("UPLI_ORIG_HNDSHK", "Originator side connection handshake complete", UVM_MEDIUM)
 endtask: interface_connection_handshake
 
 // ==================================================================
@@ -209,7 +219,7 @@ task ualink_upli_orignator_active_common::drive_req_channel();
 
     // Wait for initail request after reset to set TDM port value and
     // Interface handshake to complete before initiating any request.
-    wait((tdm_set_to_port_id_after_reset == 1) && (is_orig_if_handshake_done == 1));
+    wait((tdm_set_to_port_id_after_reset == 1) && (is_orig_if_handshake_done && is_comp_if_handshake_done));
 
     if (upli_req_q[current_tdm_val].size() > 0) begin
       xact = upli_req_q[current_tdm_val].pop_front();
@@ -222,6 +232,10 @@ task ualink_upli_orignator_active_common::drive_req_channel();
             upli_req_q[current_tdm_val].push_front(xact);
             xact = null;
           end
+        end
+        else begin  // [orig-data] data slot busy: keep the request queued
+          upli_req_q[current_tdm_val].push_front(xact);
+          xact = null;
         end
       end
       else begin
@@ -277,8 +291,15 @@ task ualink_upli_orignator_active_common::drive_req_channel();
                                            (`UPLI_MAX_REQ_VC_WIDTH - cfg.req_vc_width));
       `ORIG_DRV_CB.req_pool            <= xact.req_pool;
       `ORIG_DRV_CB.req_valid           <= 1'b1;
-      @(`ORIG_DRV_CB);
-      `ORIG_DRV_CB.req_valid           <= 1'b0;
+      if (xact.is_write_cmd() || xact.is_atomic_cmd()) begin
+        // [orig-data] write/atomic: OrigData beat 0 goes out with ReqVld
+        drive_orig_data_beats(xact);
+        upli_req_data_q[current_tdm_val] = null;
+      end
+      else begin
+        @(`ORIG_DRV_CB);
+        `ORIG_DRV_CB.req_valid           <= 1'b0;
+      end
       xact = null;
     end
     else begin
@@ -306,55 +327,8 @@ endtask: drive_req_channel
 
 // ==================================================================
 task ualink_upli_orignator_active_common::drive_orig_data_channel();
-
-  ualink_upli_orignator_transaction xact;
-
-  forever begin
-
-    wait( (tdm_set_to_port_id_after_reset == 1) && (is_orig_if_handshake_done == 1) );
-
-    if (upli_req_data_q[current_tdm_val] != null) begin
-      xact = upli_req_data_q[current_tdm_val];
-    end
-
-    if (xact != null) begin
-      `ORIG_DRV_CB.orig_data_port_id <= xact.orig_data_port_id &
-                                        ( {`UPLI_MAX_ORIG_DATA_PORT_ID_WIDTH{1'b1}} >>
-                                         (`UPLI_MAX_ORIG_DATA_PORT_ID_WIDTH -
-                                          cfg.orig_data_port_id_width) );
-
-      `ORIG_DRV_CB.orig_data         <= xact.orig_data.pop_front() &
-                                        ( {`UPLI_MAX_ORIG_DATA_WIDTH{1'b1}} >>
-                                         (`UPLI_MAX_ORIG_DATA_WIDTH -
-                                          cfg.orig_data_width) );
-
-      `ORIG_DRV_CB.orig_data_byte_en <= xact.orig_data_byte_en.pop_front() &
-                                        ( {`UPLI_MAX_ORIG_DATA_WIDTH/8{1'b1}} >>
-                                         (`UPLI_MAX_ORIG_DATA_WIDTH/8 -
-                                          cfg.orig_data_byte_en_width) );
-
-      `ORIG_DRV_CB.orig_data_vc      <= xact.orig_data_vc &
-                                        ( {`UPLI_MAX_ORIG_DATA_VC_WIDTH{1'b1}} >>
-                                         (`UPLI_MAX_ORIG_DATA_VC_WIDTH -
-                                          cfg.orig_data_vc_width) );
-
-      `ORIG_DRV_CB.orig_data_last    <= xact.orig_data.size() == 0 ? 1'b1 : 1'b0;
-
-      `ORIG_DRV_CB.orig_data_error   <= xact.orig_data_error;
-      `ORIG_DRV_CB.orig_data_pool    <= xact.orig_data_pool;
-
-      `ORIG_DRV_CB.orig_data_vld     <= 1'b1;
-      @(`ORIG_DRV_CB);
-      `ORIG_DRV_CB.orig_data_vld     <= 1'b0;
-
-      if (xact.orig_data.size() == 0) upli_req_data_q[current_tdm_val] = null;
-      xact = null;
-    end
-    else begin
-      @(`ORIG_DRV_CB);
-    end
-  end
-
+  // [orig-data] data driven from drive_req_channel() via drive_orig_data_beats(),
+  // so beat 0 is always in the same cycle as ReqVld. Nothing to do here.
 endtask: drive_orig_data_channel
 
 // ==================================================================
@@ -633,5 +607,39 @@ function bit ualink_upli_orignator_active_common::check_credit_to_send_req(ualin
   return 0;
 
 endfunction: check_credit_to_send_req
+
+// ==================================================================
+// [orig-data] Called with ReqVld already set for this cycle. Drives OrigData
+// beat 0 in the same cycle, then the remaining beats back to back.
+task ualink_upli_orignator_active_common::drive_orig_data_beats(ualink_upli_orignator_transaction xact);
+  int nbeats;
+  nbeats = xact.orig_data.size();
+
+  if (nbeats == 0) begin
+    `uvm_error("UPLI_ORIG_DATA", $sformatf("Write/Atomic ReqTag=0x%0h has no OrigData beats; only the Request is driven", xact.req_tag))
+    @(`ORIG_DRV_CB);
+    `ORIG_DRV_CB.req_valid <= 1'b0;
+    return;
+  end
+  if (nbeats != xact.req_num_beats + 1)
+    `uvm_warning("UPLI_ORIG_DATA", $sformatf("ReqTag=0x%0h: ReqNumBeats=%0d (=%0d beats) but %0d OrigData beats given", xact.req_tag, xact.req_num_beats, xact.req_num_beats+1, nbeats))
+
+  for (int b = 0; b < nbeats; b++) begin
+    `ORIG_DRV_CB.orig_data_port_id <= xact.req_port_id;   // same port as the Request
+    `ORIG_DRV_CB.orig_data         <= xact.orig_data[b];
+    `ORIG_DRV_CB.orig_data_byte_en <= (b < xact.orig_data_byte_en.size()) ? xact.orig_data_byte_en[b] : {64{1'b1}};
+    `ORIG_DRV_CB.orig_data_offset  <= b;
+    `ORIG_DRV_CB.orig_data_last    <= (b == nbeats-1);
+    `ORIG_DRV_CB.orig_data_error   <= xact.orig_data_error;
+    `ORIG_DRV_CB.orig_data_vc      <= xact.req_vc;        // data inherits the Request VC
+    `ORIG_DRV_CB.orig_data_pool    <= xact.req_pool;      // and its Pool/VC credit type
+    `ORIG_DRV_CB.orig_data_vld     <= 1'b1;
+    @(`ORIG_DRV_CB);
+    if (b == 0) `ORIG_DRV_CB.req_valid <= 1'b0;       // Request is a single beat
+  end
+  `ORIG_DRV_CB.orig_data_vld  <= 1'b0;
+  `ORIG_DRV_CB.orig_data_last <= 1'b0;
+  `uvm_info("UPLI_ORIG_DATA", $sformatf("Drove Write ReqTag=0x%0h with %0d OrigData beat(s)", xact.req_tag, nbeats), UVM_MEDIUM)
+endtask: drive_orig_data_beats
 
 `endif // UALINK_UPLI_ORIGNATOR_ACTIVE_COMMON_SV

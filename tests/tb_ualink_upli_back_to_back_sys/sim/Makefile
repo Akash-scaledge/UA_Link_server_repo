@@ -82,6 +82,9 @@ endif
 ifdef VCD
   DEFINES += +define+DUMP_VCD
 endif
+ifdef VPD
+  DEFINES += +define+DUMP_VPD
+endif
 
 ###############################################################################
 # Tool Detection (VCS)
@@ -155,6 +158,9 @@ fsdb:
 
 vcd:
 	$(MAKE) clean comp run VCD=1
+
+vpd:
+	$(MAKE) clean comp run VPD=1
 
 ###############################################################################
 # Regression

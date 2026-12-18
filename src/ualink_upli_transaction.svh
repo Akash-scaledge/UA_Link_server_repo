@@ -226,8 +226,7 @@ function void ualink_upli_transaction::do_copy(uvm_object rhs);
   orig_data_vc      = rhs_.orig_data_vc;
   orig_data_pool    = rhs_.orig_data_pool;
 
-  foreach (orig_data[i])
-    orig_data[i] = rhs_.orig_data[i];
+  orig_data = rhs_.orig_data;  // [orig-data] copy all beats (foreach over the empty clone copied none)
 
   orig_data_credit_init_done = rhs_.orig_data_credit_init_done;
   orig_data_credit_vld       = rhs_.orig_data_credit_vld;

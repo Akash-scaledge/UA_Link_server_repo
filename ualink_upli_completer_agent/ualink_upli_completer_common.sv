@@ -54,6 +54,9 @@ class ualink_upli_completer_common #(type MONITOR_MP = virtual ualink_upli_compl
   /**
    * start to start all the process
    */
+  // [hndshk] samples *ClkReq/*ClkAck into is_*_if_handshake_done
+  extern virtual task sample_interface_handshake_signals();
+
   extern virtual task start();
 
   /**
@@ -82,6 +85,7 @@ endfunction: set_interface
 task ualink_upli_completer_common::start();
 
   fork
+    sample_interface_handshake_signals();
     sample_reset_signal();
     sample_rd_rsp_channel_credit();
     sample_wr_rsp_channel_credit();
@@ -278,5 +282,13 @@ task ualink_upli_completer_common::sample_orig_data_channel();
   end
 
 endtask: sample_orig_data_channel
+
+// ===================================================================
+task ualink_upli_completer_common::sample_interface_handshake_signals();
+  forever @(`COMP_MON_CB) begin
+    is_orig_if_handshake_done = `COMP_MON_CB.orig_clk_req && `COMP_MON_CB.comp_clk_ack;
+    is_comp_if_handshake_done = `COMP_MON_CB.comp_clk_req && `COMP_MON_CB.orig_clk_ack;
+  end
+endtask: sample_interface_handshake_signals
 
 `endif // UALINK_UPLI_COMPLETER_COMMON_SV

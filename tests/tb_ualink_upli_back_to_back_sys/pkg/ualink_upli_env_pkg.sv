@@ -8,6 +8,7 @@
 package ualink_upli_env_pkg;
 
   import ualink_upli_pkg::*;
+  import ualink_upli_enum_pkg::*;
   import ualink_tl_pkg::*;
 
   `include "uvm_macros.svh"
@@ -17,6 +18,10 @@ package ualink_upli_env_pkg;
   `include "ualink_upli_basic_env.sv"
 
   `include "ualink_upli_base_test.sv"
+  `include "upli_wr_seq.sv"
+  `include "upli_wr_test.sv"
+  `include "upli_hndshk_seq.sv"
+  `include "upli_hndshk_test.sv"
 
 endpackage: ualink_upli_env_pkg
 
