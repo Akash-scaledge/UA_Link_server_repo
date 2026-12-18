@@ -20,6 +20,7 @@ package ualink_upli_env_pkg;
   `include "ualink_upli_base_test.sv"
   `include "upli_wr_seq.sv"
   `include "upli_wr_test.sv"
+  `include "upli_rd_wr_test.sv"
   `include "upli_hndshk_seq.sv"
   `include "upli_hndshk_test.sv"
 
