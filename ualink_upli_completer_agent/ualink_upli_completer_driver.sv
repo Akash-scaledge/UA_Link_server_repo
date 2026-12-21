@@ -7,6 +7,8 @@ class ualink_upli_completer_driver extends uvm_driver #(ualink_upli_completer_tr
 
   // Virtual interface handle
   virtual ualink_upli_completer_interface vif;
+  // [p2p] every Request (with its OrigData beats) this completer receives
+  uvm_analysis_port #(ualink_upli_completer_transaction) req_out_ap;
 
   protected ualink_upli_completer_active_common common;
 
@@ -23,6 +25,7 @@ endfunction: new
 
 function void ualink_upli_completer_driver::build_phase(uvm_phase phase);
   super.build_phase(phase);
+  req_out_ap = new("req_out_ap", this);   // [p2p]
 
   if (!uvm_config_db#(virtual ualink_upli_completer_interface)::get(this, "", "vif", vif)) begin
     `uvm_fatal(get_type_name(), "virtual interface not set for ualink_upli_completer_driver")

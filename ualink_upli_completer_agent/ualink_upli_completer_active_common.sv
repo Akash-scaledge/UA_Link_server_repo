@@ -16,6 +16,13 @@ class ualink_upli_completer_active_common #(
   // ualink_upli_compnator_driver driver handle.
   ualink_upli_completer_driver driver;
 
+  // [p2p] responses waiting to be driven
+  ualink_upli_completer_transaction wr_rsp_q[$];
+  ualink_upli_completer_transaction rd_rsp_q[$];
+  // [p2p] collects each Request + its OrigData beats; builds auto responses
+  extern virtual task collect_requests();
+  extern virtual function void make_response(ualink_upli_completer_transaction t);
+
   /**
    * CONSTRCTUR: Create a new ualink_upli_completer_active_common class instance.
    *
@@ -99,6 +106,7 @@ task ualink_upli_completer_active_common::start();
 
   fork
     interface_connection_handshake();
+    collect_requests();   // [p2p]
 
     drive_wr_rsp_channel();
     drive_rd_rsp_channel();
@@ -134,18 +142,86 @@ endtask: update_on_reset
 
 // ==================================================================
 function ualink_upli_completer_active_common::drive_xact(ualink_upli_transaction xact);
-
+  // [p2p] responses handed in by a sequence (e.g. a TL forwarding its peer's response)
+  ualink_upli_completer_transaction t;
+  if (!$cast(t, xact)) return 0;
+  if (t.wr_rsp_vld) wr_rsp_q.push_back(t);
+  if (t.rd_rsp_vld) rd_rsp_q.push_back(t);
+  return 1;
 endfunction: drive_xact
+
 
 // ==================================================================
 task ualink_upli_completer_active_common::drive_wr_rsp_channel();
-
+  // [p2p] drive queued Write Responses, one WrRsp credit each
+  ualink_upli_completer_transaction r;
+  wait (is_orig_if_handshake_done && is_comp_if_handshake_done);
+  forever begin
+    if (wr_rsp_q.size() > 0 &&
+        upli_wr_rsp_channel_credit_pool[wr_rsp_q[0].wr_rsp_port_id] > 0) begin
+      r = wr_rsp_q.pop_front();
+      upli_wr_rsp_channel_credit_pool[r.wr_rsp_port_id]--;
+      `COMP_DRV_CB.wr_rsp_port_id         <= r.wr_rsp_port_id;
+      `COMP_DRV_CB.wr_rsp_auth_tag        <= r.wr_rsp_auth_tag;
+      `COMP_DRV_CB.wr_rsp_src_phys_acc_id <= r.wr_rsp_src_phys_acc_id;
+      `COMP_DRV_CB.wr_rsp_dst_phys_acc_id <= r.wr_rsp_dst_phys_acc_id;
+      `COMP_DRV_CB.wr_rsp_tag             <= r.wr_rsp_tag;
+      `COMP_DRV_CB.wr_rsp_status          <= r.wr_rsp_status;
+      `COMP_DRV_CB.wr_rsp_vc              <= r.wr_rsp_vc;
+      `COMP_DRV_CB.wr_rsp_pool            <= r.wr_rsp_pool;
+      `COMP_DRV_CB.wr_rsp_vld             <= 1'b1;
+      @(`COMP_DRV_CB);
+      `COMP_DRV_CB.wr_rsp_vld             <= 1'b0;
+      `uvm_info("UPLI_COMP_TX", $sformatf("%s drove WrRsp Tag=0x%0h Status=%0d",
+                driver.get_full_name(), r.wr_rsp_tag, r.wr_rsp_status), UVM_LOW)
+    end
+    else
+      @(`COMP_DRV_CB);
+  end
 endtask: drive_wr_rsp_channel
+
 
 // ==================================================================
 task ualink_upli_completer_active_common::drive_rd_rsp_channel();
-
+  // [p2p] drive queued Read Responses: all beats back to back, one RdRsp credit per beat
+  ualink_upli_completer_transaction r;
+  int nb;
+  wait (is_orig_if_handshake_done && is_comp_if_handshake_done);
+  forever begin
+    if (rd_rsp_q.size() > 0 && rd_rsp_q[0].rd_rsp_data.size() == 0)
+      rd_rsp_q[0].rd_rsp_data = new[1];
+    if (rd_rsp_q.size() > 0 &&
+        upli_rd_rsp_channel_credit_pool[rd_rsp_q[0].rd_rsp_port_id] >= rd_rsp_q[0].rd_rsp_data.size()) begin
+      r  = rd_rsp_q.pop_front();
+      nb = r.rd_rsp_data.size();
+      upli_rd_rsp_channel_credit_pool[r.rd_rsp_port_id] -= nb;
+      for (int b = 0; b < nb; b++) begin
+        `COMP_DRV_CB.rd_rsp_port_id         <= r.rd_rsp_port_id;
+        `COMP_DRV_CB.rd_rsp_auth_tag        <= r.rd_rsp_auth_tag;
+        `COMP_DRV_CB.rd_rsp_src_phys_acc_id <= r.rd_rsp_src_phys_acc_id;
+        `COMP_DRV_CB.rd_rsp_dst_phys_acc_id <= r.rd_rsp_dst_phys_acc_id;
+        `COMP_DRV_CB.rd_rsp_tag             <= r.rd_rsp_tag;
+        `COMP_DRV_CB.rd_rsp_num_beats       <= nb - 1;
+        `COMP_DRV_CB.rd_rsp_data            <= r.rd_rsp_data[b];
+        `COMP_DRV_CB.rd_rsp_status          <= r.rd_rsp_status;
+        `COMP_DRV_CB.rd_rsp_offset          <= b;
+        `COMP_DRV_CB.rd_rsp_last            <= (b == nb-1);
+        `COMP_DRV_CB.rd_rsp_data_error      <= r.rd_rsp_data_error;
+        `COMP_DRV_CB.rd_rsp_vc              <= r.rd_rsp_vc;
+        `COMP_DRV_CB.rd_rsp_pool            <= r.rd_rsp_pool;
+        `COMP_DRV_CB.rd_rsp_vld             <= 1'b1;
+        @(`COMP_DRV_CB);
+      end
+      `COMP_DRV_CB.rd_rsp_vld  <= 1'b0;
+      `COMP_DRV_CB.rd_rsp_last <= 1'b0;
+      `uvm_info("UPLI_COMP_TX", $sformatf("%s drove RdRsp Tag=0x%0h with %0d data beat(s)",
+                driver.get_full_name(), r.rd_rsp_tag, nb), UVM_LOW)
+    end
+    else
+      @(`COMP_DRV_CB);
+  end
 endtask: drive_rd_rsp_channel
+
 
 // ==================================================================
 task ualink_upli_completer_active_common::drive_req_credits();
@@ -214,5 +290,90 @@ task ualink_upli_completer_active_common::interface_connection_handshake();
   join
   `uvm_info("UPLI_COMP_HNDSHK", "Completer side connection handshake complete", UVM_MEDIUM)
 endtask: interface_connection_handshake
+
+// ==================================================================
+// [p2p] collect_requests: one transaction per Request, with all of its
+// OrigData beats (beat 0 arrives in the same cycle as ReqVld).
+task ualink_upli_completer_active_common::collect_requests();
+  ualink_upli_completer_transaction t;
+  forever begin
+    @(`COMP_MON_CB);
+    if (`COMP_MON_CB.req_valid === 1'b1) begin
+      t = ualink_upli_completer_transaction::type_id::create("rx_req");
+      t.req_vld             = 1;
+      t.req_port_id         = `COMP_MON_CB.req_port_id;
+      t.req_asi             = `COMP_MON_CB.req_asi;
+      t.req_auth_tag        = `COMP_MON_CB.req_auth_tag;
+      t.req_src_phys_acc_id = `COMP_MON_CB.req_src_phys_acc_id;
+      t.req_dst_phys_acc_id = `COMP_MON_CB.req_dst_phys_acc_id;
+      t.req_tag             = `COMP_MON_CB.req_tag;
+      t.req_num_beats       = `COMP_MON_CB.req_num_beats;
+      t.req_addr            = `COMP_MON_CB.req_addr;
+      t.req_cmd             = `COMP_MON_CB.req_cmd;
+      t.req_len             = `COMP_MON_CB.req_len;
+      t.req_attr            = `COMP_MON_CB.req_attr;
+      t.req_meta_data       = `COMP_MON_CB.req_meta_data;
+      t.req_vc              = `COMP_MON_CB.req_vc;
+      t.req_pool            = `COMP_MON_CB.req_pool;
+      if (t.req_cmd[5]) begin   // Write/Atomic class: OrigData beats follow
+        forever begin
+          if (`COMP_MON_CB.orig_data_vld === 1'b1) begin
+            t.orig_data_vld     = 1;
+            t.orig_data_port_id = `COMP_MON_CB.orig_data_port_id;
+            t.orig_data_vc      = `COMP_MON_CB.orig_data_vc;
+            t.orig_data_pool    = `COMP_MON_CB.orig_data_pool;
+            t.orig_data_error   = `COMP_MON_CB.orig_data_error;
+            t.orig_data.push_back(`COMP_MON_CB.orig_data);
+            t.orig_data_byte_en.push_back(`COMP_MON_CB.orig_data_byte_en);
+            if (`COMP_MON_CB.orig_data_last === 1'b1) break;
+          end
+          @(`COMP_MON_CB);
+        end
+      end
+      `uvm_info("UPLI_COMP_RX", $sformatf("%s received Req Cmd=0x%0h Tag=0x%0h Addr=0x%0h with %0d OrigData beat(s)",
+                driver.get_full_name(), t.req_cmd, t.req_tag, t.req_addr, t.orig_data.size()), UVM_LOW)
+      driver.req_out_ap.write(t);
+      if (cfg.auto_response) make_response(t);
+    end
+  end
+endtask: collect_requests
+
+// ==================================================================
+// [p2p] make_response: Read/AtomicR -> read response (data beats = bytes/64,
+// 1..4), everything else -> write response. Status OKAY, tag echoed,
+// source/destination accelerator IDs swapped, Pool credit.
+function void ualink_upli_completer_active_common::make_response(ualink_upli_completer_transaction t);
+  ualink_upli_completer_transaction r;
+  int nbeats;
+  r = ualink_upli_completer_transaction::type_id::create("auto_rsp");
+  if (t.req_cmd inside {6'h03, 6'h30}) begin
+    nbeats = (((int'(t.req_len) + 1) * 4) + 63) / 64;
+    if (nbeats < 1) nbeats = 1;
+    if (nbeats > 4) nbeats = 4;
+    r.rd_rsp_vld             = 1;
+    r.rd_rsp_port_id         = t.req_port_id;
+    r.rd_rsp_tag             = t.req_tag;
+    r.rd_rsp_src_phys_acc_id = t.req_dst_phys_acc_id;
+    r.rd_rsp_dst_phys_acc_id = t.req_src_phys_acc_id;
+    r.rd_rsp_status          = '0;
+    r.rd_rsp_vc              = t.req_vc;
+    r.rd_rsp_pool            = 1'b1;
+    r.rd_rsp_data            = new[nbeats];
+    foreach (r.rd_rsp_data[b])
+      r.rd_rsp_data[b] = {16{16'hDA7A, 5'(b), t.req_tag}};   // recognisable pattern
+    rd_rsp_q.push_back(r);
+  end
+  else begin
+    r.wr_rsp_vld             = 1;
+    r.wr_rsp_port_id         = t.req_port_id;
+    r.wr_rsp_tag             = t.req_tag;
+    r.wr_rsp_src_phys_acc_id = t.req_dst_phys_acc_id;
+    r.wr_rsp_dst_phys_acc_id = t.req_src_phys_acc_id;
+    r.wr_rsp_status          = '0;
+    r.wr_rsp_vc              = t.req_vc;
+    r.wr_rsp_pool            = 1'b1;
+    wr_rsp_q.push_back(r);
+  end
+endfunction: make_response
 
 `endif // UALINK_UPLI_COMPLETER_ACTIVE_COMMON_SV

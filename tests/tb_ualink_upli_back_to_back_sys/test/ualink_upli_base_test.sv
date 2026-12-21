@@ -10,6 +10,10 @@ class ualink_upli_base_test extends uvm_test;
   // ------------------------------------------------------------
   ualink_upli_basic_env      m_env;
   ualink_upli_cust_config    m_cfg;
+  // [p2p] Accelerator B app config, and separate configs for the TL agents
+  ualink_upli_cust_config    m_cfg_b;      // upli_env_b (Accelerator B application side)
+  ualink_upli_cust_config    m_tl_cfg;     // tl_env    (TL-A: tl_rx_agent comp_cfg[0], tl_tx_agent orig_cfg[0])
+  ualink_upli_cust_config    m_tl_cfg_b;   // tl_env_b  (TL-B)
 
   // ------------------------------------------------------------
   // Extern Method Declarations
@@ -56,6 +60,18 @@ function void ualink_upli_base_test::build_phase(uvm_phase phase);
   // Push config down to env and children
   uvm_config_db#(ualink_upli_cust_config)::set(
     this, "m_env", "upli_cfg", m_cfg);
+
+  // [p2p] Accelerator B + separate TL configs
+  m_cfg_b    = ualink_upli_cust_config::type_id::create("m_cfg_b");
+  m_tl_cfg   = ualink_upli_cust_config::type_id::create("m_tl_cfg");
+  m_tl_cfg_b = ualink_upli_cust_config::type_id::create("m_tl_cfg_b");
+  if (!uvm_config_db#(virtual ualink_upli_interface)::get(this, "", "upli_vif_b", m_cfg_b.upli_vif))
+    `uvm_fatal(get_full_name(), "upli_vif_b (Accelerator B interface) not found in uvm_config_db")
+  m_tl_cfg.upli_vif   = m_cfg.upli_vif;
+  m_tl_cfg_b.upli_vif = m_cfg_b.upli_vif;
+  uvm_config_db#(ualink_upli_cust_config)::set(this, "m_env", "upli_cfg_b", m_cfg_b);
+  uvm_config_db#(ualink_upli_cust_config)::set(this, "m_env", "tl_cfg",     m_tl_cfg);
+  uvm_config_db#(ualink_upli_cust_config)::set(this, "m_env", "tl_cfg_b",   m_tl_cfg_b);
  
  
 

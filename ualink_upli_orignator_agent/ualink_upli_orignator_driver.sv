@@ -7,6 +7,8 @@ class ualink_upli_originator_driver extends uvm_driver #(ualink_upli_orignator_t
 
   // Virtual interface handle
   virtual ualink_upli_orignator_interface vif;
+  // [p2p] every WrRsp / complete RdRsp (all beats) this originator receives
+  uvm_analysis_port #(ualink_upli_orignator_transaction) rsp_out_ap;
 
   protected ualink_upli_orignator_active_common common;
 
@@ -23,6 +25,7 @@ endfunction: new
 
 function void ualink_upli_originator_driver::build_phase(uvm_phase phase);
   super.build_phase(phase);
+  rsp_out_ap = new("rsp_out_ap", this);   // [p2p]
 
   if (!uvm_config_db#(virtual ualink_upli_orignator_interface)::get(this, "", "vif", vif)) begin
     `uvm_fatal(get_type_name(), "virtual interface not set for ualink_upli_orignator_driver")

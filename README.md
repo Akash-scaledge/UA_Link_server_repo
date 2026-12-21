@@ -9,7 +9,8 @@ It provides:
 - a **UPLI Originator agent** — drives the Request and OrigData channels, receives responses
 - a **UPLI Completer agent** — receives Requests/OrigData, returns credits, drives responses
 - a **TL environment** — the TL's two UPLI ports plus a TX flit transactor (work in progress)
-- a **back-to-back testbench** where an application-side agent talks to a TL-side agent
+- a **peer-to-peer testbench**: Accelerator A and Accelerator B, each with application-side
+  and TL-side UPLI agents, joined TL-to-TL
 
 ---
 
@@ -75,28 +76,47 @@ The Makefile compiles only `top/ualink_upli_top.sv`; every other file is found t
 
 ## 3. Testbench architecture
 
+The testbench models **two accelerators, A and B**, each with its own UPLI interface,
+application-side UPLI agents and TL-side UPLI agents. TL-A and TL-B are joined by a
+TLM pass-through that stands in for TL TX flits → link → TL RX until the TL RX transactor exists.
+
 ```
-                    ualink_upli_top
-                    ├── upli_if (ualink_upli_interface)
-                    │     ├── upli_orignator_interface[0..1]
-                    │     └── upli_completer_interface[0..1]
-                    └── upli_hdl_wrapper   (orig[i] <-> comp[i])
+ ualink_upli_top
+ ├── upli_if   + u_upli_hdl_wrapper     Accelerator A  (config_db "upli_vif")
+ └── upli_if_b + u_upli_hdl_wrapper_b   Accelerator B  (config_db "upli_vif_b")
+     each: upli_orignator_interface[0..1] <-> upli_completer_interface[0..1]
 
  uvm_test_top
  └── m_env (ualink_upli_basic_env)
-     ├── upli_env  (application side)
-     │   ├── upli_orignator_agent_0  ── interface 0 ──┐   link 0: App -> TL
-     │   └── upli_completer_agent_0  ── interface 1 ──┼┐  (Request, OrigData)
-     └── tl_env    (TL side)                          ││
-         ├── tl_rx_agent  (completer) ── interface 0 ─┘│
-         ├── tl_tx_agent  (originator) ─ interface 1 ──┘  link 1: TL -> App
-         └── tx_transactor (TL TX flit builder)            (responses direction)
+     ├── upli_env    A application: upli_orignator_agent_0 (A0), upli_completer_agent_0 (A1)
+     ├── tl_env      TL-A:          tl_rx_agent (completer, A0), tl_tx_agent (originator, A1)
+     ├── tl_env_b    TL-B:          tl_rx_agent (completer, B0), tl_tx_agent (originator, B1)
+     ├── upli_env_b  B application: upli_orignator_agent_0 (B0), upli_completer_agent_0 (B1)
+     └── a2b_req_fifo, b2a_rsp_fifo, b2a_req_fifo, a2b_rsp_fifo  (TL-A <-> TL-B)
 ```
 
 | Link | Originator side | Completer side | Carries |
 |---|---|---|---|
-| 0 | `upli_env.upli_orignator_agent_0` (application) | `tl_env.tl_rx_agent` (TL) | Requests + OrigData into the TL |
-| 1 | `tl_env.tl_tx_agent` (TL) | `upli_env.upli_completer_agent_0` (application) | Requests from the TL to the application |
+| A0 | `upli_env.upli_orignator_agent_0` (A app) | `tl_env.tl_rx_agent` (TL-A) | A's requests into TL-A; responses back to A |
+| A1 | `tl_env.tl_tx_agent` (TL-A) | `upli_env.upli_completer_agent_0` (A app) | B's requests out of TL-A to A |
+| B0 | `upli_env_b.upli_orignator_agent_0` (B app) | `tl_env_b.tl_rx_agent` (TL-B) | B's requests into TL-B |
+| B1 | `tl_env_b.tl_tx_agent` (TL-B) | `upli_env_b.upli_completer_agent_0` (B app) | A's requests out of TL-B to B; B's responses back |
+
+**A → B read/write and its response:**
+
+```
+A app originator --A0--> TL-A completer --a2b_req_fifo--> TL-B originator --B1--> B app completer
+A app originator <--A0-- TL-A completer <--b2a_rsp_fifo-- TL-B originator <--B1-- (auto_response)
+```
+
+- A TL completer collects each Request with all its OrigData beats and writes it to
+  `comp_driver.req_out_ap`.
+- A TL originator collects each WrRsp and each complete RdRsp burst and writes it to
+  `orig_driver.rsp_out_ap`.
+- `ualink_p2p_fwd_req_seq` / `ualink_p2p_fwd_rsp_seq` (in `env/ualink_p2p_fwd_seqs.sv`) run in
+  `m_env.run_phase` and replay those items on the peer TL's sequencer.
+- A completer with `auto_response = 1` answers every request: Read/AtomicR → RdRsp with data,
+  everything else → WrRsp; status OKAY, tag echoed.
 
 Interfaces are assigned in `ualink_upli_env.sv` and `ualink_tl_env.sv` with
 `upli_vif.get_orignator_if(n)` / `get_completer_if(n)`.
@@ -123,6 +143,10 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
    a Write/Atomic needs 1 Request credit + `ReqNumBeats+1` OrigData credits.
 5. **OrigData** — beat 0 in the same cycle as `ReqVld`, remaining beats back to back,
    `OrigDataOffset` 0,1,2,3 and `OrigDataLast` on the final beat.
+6. **Response credits** — each originator releases WrRsp and RdRsp credits on port 0 and asserts
+   `WrRspCreditInitDone[0]` / `RdRspCreditInitDone[0]`.
+7. **Responses** — a completer drives WrRsp (1 beat, 1 credit) and RdRsp (all beats back to back,
+   `RdRspOffset`, `RdRspLast`, one credit per beat).
 
 ---
 
@@ -183,6 +207,8 @@ Useful signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` —
 | `ualink_upli_base_test` | none | env builds; prints the UVM topology. Base class for all tests |
 | `upli_hndshk_test` | `upli_hndshk_seq` (one 64-byte Read) | handshake on links 0 and 1; `ReqVld` seen on link 0 |
 | `upli_wr_test` | `upli_wr_seq` (one 128-byte, 2-beat Write) | handshake; `ReqCmd`=Write; OrigData beat 0 with `ReqVld`; offsets 0,1; `Last`; TL side sees the same data |
+| `upli_rd_wr_test` | `upli_hndshk_seq` + `upli_wr_seq` | one Read and one Write from A's application reach TL-A on link A0 |
+| `upli_p2p_test` | `upli_hndshk_seq` + `upli_wr_seq` | A's Read and Write reach B's application; B's RdRsp (1 beat) and WrRsp come back to A with matching tags and status OKAY |
 
 ---
 
@@ -262,10 +288,13 @@ class upli_my_test extends ualink_upli_base_test;
 
   virtual function void build_phase(uvm_phase phase);
     super.build_phase(phase);
-    // Credits the TL completer (link 0) releases on port 0.
+    // Credits TL-A's completer (link A0) releases on port 0.
     // Without credits the originator never sends anything.
-    m_cfg.comp_cfg[0].max_number_of_pool_request_cmd_credit[0] = 4;
-    m_cfg.comp_cfg[0].max_number_of_pool_orig_data_credit[0]   = 8;
+    m_tl_cfg.comp_cfg[0].max_number_of_pool_request_cmd_credit[0] = 4;
+    m_tl_cfg.comp_cfg[0].max_number_of_pool_orig_data_credit[0]   = 8;
+    // Response credits A's originator gives TL-A (only needed if responses come back)
+    m_cfg.orig_cfg[0].max_number_of_pool_wr_rsp_credit[0] = 4;
+    m_cfg.orig_cfg[0].max_number_of_pool_rd_rsp_credit[0] = 8;
   endfunction
 
   virtual task run_phase(uvm_phase phase);
@@ -287,8 +316,11 @@ Notes:
   so keep the objection raised for a while after the sequence ends (or wait on a signal, as
   `upli_hndshk_test` does).
 - Sequencer paths:
-  - application originator (link 0): `m_env.upli_env.upli_orignator_agent[0].orig_sequencer`
-  - TL originator (link 1): `m_env.tl_env.tl_tx_agent.orig_sequencer`
+  - A application originator (link A0): `m_env.upli_env.upli_orignator_agent[0].orig_sequencer`
+  - B application originator (link B0): `m_env.upli_env_b.upli_orignator_agent[0].orig_sequencer`
+  - The TL sequencers are busy with the forwarding sequences; don't start test sequences on them.
+- Responses that reach A's application: connect a `uvm_tlm_analysis_fifo` to
+  `m_env.upli_env.upli_orignator_agent[0].orig_driver.rsp_out_ap` (see `upli_p2p_test.sv`).
 - Interfaces for checks in the test:
   `m_cfg.upli_vif.get_orignator_if(0)` / `m_cfg.upli_vif.get_completer_if(0)`.
 
@@ -313,21 +345,30 @@ make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=upli_my_test VERB
 
 ## 7. Configuration
 
-| Where | Field | Meaning |
-|---|---|---|
-| `ualink_upli_defines.sv` | `UPLI_MAX_*_WIDTH` | maximum signal widths |
-| | `UPLI_NUM_OF_ORIGINATOR` / `UPLI_NUM_OF_COMPLETER` | agents per `upli_env` (default 1) |
-| | `UPLI_NUM_OF_ORIGNATOR_IF` | interface pairs in `upli_if` (2) |
-| `ualink_upli_config` (`orig_cfg[i]`, `comp_cfg[i]`) | `bifurgation_mode` | `UPLI_BIF_X4_1` (1 port, default), `X2_2`, `X1_4` |
-| | `max_number_of_pool_request_cmd_credit[port]` | Request pool credits the completer releases |
-| | `max_number_of_pool_orig_data_credit[port]` | OrigData pool credits the completer releases |
-| | `max_number_of_vc_*_credit[port][vc]` | per-VC credits (not used yet) |
-| | `*_width` | active signal widths (masked when driving) |
-| `ualink_upli_cust_config` | — | test-level extension of `ualink_upli_env_config`; add test knobs here |
+The base test creates four config objects. Each is a `ualink_upli_cust_config` with
+`orig_cfg[0]` (the originator agent) and `comp_cfg[0]` (the completer agent):
 
-`comp_cfg[0]` / `orig_cfg[0]` are shared by the application agents and the TL env agents.
+| Config | Used by |
+|---|---|
+| `m_cfg` | `upli_env` — Accelerator A application agents |
+| `m_tl_cfg` | `tl_env` — TL-A agents (`tl_tx_agent` = `orig_cfg[0]`, `tl_rx_agent` = `comp_cfg[0]`) |
+| `m_cfg_b` | `upli_env_b` — Accelerator B application agents |
+| `m_tl_cfg_b` | `tl_env_b` — TL-B agents |
 
----
+| Field (`ualink_upli_config`) | Meaning |
+|---|---|
+| `max_number_of_pool_request_cmd_credit[port]` | Request pool credits a completer releases |
+| `max_number_of_pool_orig_data_credit[port]` | OrigData pool credits a completer releases |
+| `max_number_of_pool_wr_rsp_credit[port]` | WrRsp pool credits an originator releases |
+| `max_number_of_pool_rd_rsp_credit[port]` | RdRsp pool credits an originator releases (one per data beat) |
+| `auto_response` | completer answers every request it receives (set on `m_cfg_b.comp_cfg[0]` for A → B) |
+| `bifurgation_mode` | `UPLI_BIF_X4_1` (1 port, default), `X2_2`, `X1_4` |
+| `max_number_of_vc_*_credit[port][vc]` | per-VC credits (not used yet) |
+| `*_width` | active signal widths (masked when driving) |
+
+Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
+`UPLI_NUM_OF_ORIGINATOR` / `UPLI_NUM_OF_COMPLETER` (agents per `upli_env`, default 1),
+`UPLI_NUM_OF_ORIGNATOR_IF` (link pairs per interface, 2).
 
 ## 8. Status and known limitations
 
@@ -335,23 +376,21 @@ make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=upli_my_test VERB
 |---|---|
 | Connection handshake (both directions) | Done |
 | Request + OrigData initial credits, `*CreditInitDone` (port 0, pool) | Done |
-| Read request, Write request with OrigData beats | Done (`upli_hndshk_test`, `upli_wr_test`) |
+| Read request, Write request with OrigData beats | Done (`upli_hndshk_test`, `upli_wr_test`, `upli_rd_wr_test`) |
+| Two accelerators (A, B) joined TL-to-TL | Done — TLM pass-through, not flits yet |
+| WrRsp / RdRsp credits, response driving, auto response | Done (`upli_p2p_test`) |
 | Credit return after a beat is received | Not yet — only the initial credits exist |
-| Completer monitor (TL side) capturing requests | Not yet |
-| Hand-off to `tx_transactor` / TL flit packing | Not yet |
-| Read / Write response channels (link 1) | Not yet |
+| TL TX flits → TL RX decode between A and B | Not yet — TL RX transactor missing |
 | Parity generation and checking | Not yet |
 | Multi-port (X2_2 / X1_4) | Not yet — config arrays are sized by width, not port count |
 
 Other known issues:
 
-- Without credit return, a test can send at most 4 requests (or four 2-beat writes) before the
-  originator stalls.
+- Without credit return, a test can send at most 4 requests (or four 2-beat writes) and get
+  4 write responses / 8 read-data beats back before something stalls.
 - `ualink_upli_env` connects every originator agent to interface 0 and every completer agent to
   interface 1, so more than one agent of each type is not supported yet.
 - `make regress` lists a test that does not exist and builds wrong log names; use `make run`.
-
----
 
 ## 9. Reference
 

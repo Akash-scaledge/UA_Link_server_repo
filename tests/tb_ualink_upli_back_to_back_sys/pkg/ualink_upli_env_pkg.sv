@@ -15,6 +15,7 @@ package ualink_upli_env_pkg;
   import uvm_pkg::*;
 
   `include "ualink_upli_cust_config.sv"
+  `include "ualink_p2p_fwd_seqs.sv"   // [p2p] before the env that uses them
   `include "ualink_upli_basic_env.sv"
 
   `include "ualink_upli_base_test.sv"
@@ -24,6 +25,7 @@ package ualink_upli_env_pkg;
   `include "upli_hndshk_test.sv"
 
   `include "upli_rd_wr_test.sv"   // after all sequences
+  `include "upli_p2p_test.sv"         // [p2p] after all sequences
 
 endpackage: ualink_upli_env_pkg
 

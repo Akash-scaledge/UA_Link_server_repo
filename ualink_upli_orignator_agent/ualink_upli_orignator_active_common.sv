@@ -16,6 +16,10 @@ class ualink_upli_orignator_active_common #(
   // ualink_upli_originator_driver driver handle.
   ualink_upli_originator_driver driver;
 
+  // [p2p] collect WrRsp beats and complete RdRsp bursts -> driver.rsp_out_ap
+  extern virtual task collect_wr_responses();
+  extern virtual task collect_rd_responses();
+
   //Queue to store UPLI Request
   ualink_upli_orignator_transaction upli_req_q[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0][$];
 
@@ -131,6 +135,8 @@ task ualink_upli_orignator_active_common::start();
     drive_orig_data_channel();
     drive_wr_rsp_credits();
     drive_rd_rsp_credits();
+    collect_wr_responses();   // [p2p]
+    collect_rd_responses();   // [p2p]
   join_none
 
   wait fork;
@@ -333,234 +339,49 @@ endtask: drive_orig_data_channel
 
 // ==================================================================
 task ualink_upli_orignator_active_common::drive_wr_rsp_credits();
-
-  bit [`UPLI_MAX_WR_RSP_CREDIT_POOL_WIDTH-1:0] wr_rsp_pool_or_vc_credit_to_send;
-  bit [`UPLI_MAX_WR_RSP_CREDIT_POOL_WIDTH-1:0] wr_rsp_credit_vld;
-  bit [`UPLI_MAX_WR_RSP_CREDIT_PORT0_NUM_WIDTH-1:0] wr_rsp_credit_num[(2**`UPLI_MAX_REQ_PORT_ID_WIDTH)-1:0];
-  bit [`UPLI_MAX_WR_RSP_CREDIT_PORT0_VC_WIDTH-1:0] wr_rsp_credit_vc[(2**`UPLI_MAX_REQ_PORT_ID_WIDTH)-1:0];
-
-  bit credit_init_done_pool[(2**`UPLI_MAX_REQ_PORT_ID_WIDTH)-1:0];
-  bit [`UPLI_MAX_WR_RSP_CREDIT_PORT0_VC_WIDTH-1:0] credit_init_done_vc[(2**`UPLI_MAX_REQ_PORT_ID_WIDTH)-1:0];
-
-  ualink_upli_orignator_transaction xact;
-
-  forever begin
-
-    if (cfg.send_credit_auto) begin
-      for (int port_id = 0; port_id < 2**cfg.req_port_id_width; port_id++) begin
-        // Send pool credit first
-        if(cfg.max_number_of_pool_wr_rsp_credit[port_id] > upli_wr_rsp_channel_credit_pool[port_id]) begin
-          wr_rsp_pool_or_vc_credit_to_send[port_id] = 1;
-          if ( (cfg.max_number_of_pool_wr_rsp_credit[port_id] - upli_wr_rsp_channel_credit_pool[port_id]) > (2**cfg.wr_rsp_credit_port_num_width)) begin
-            wr_rsp_credit_num[port_id] = 2**cfg.wr_rsp_credit_port_num_width;
-            upli_wr_rsp_channel_credit_pool[port_id] += 2**cfg.wr_rsp_credit_port_num_width;
-          end
-          else begin
-            wr_rsp_credit_num[port_id] = cfg.max_number_of_pool_wr_rsp_credit[port_id] - upli_wr_rsp_channel_credit_pool[port_id];
-            upli_wr_rsp_channel_credit_pool[port_id] += cfg.max_number_of_pool_wr_rsp_credit[port_id] - upli_wr_rsp_channel_credit_pool[port_id];
-            credit_init_done_pool[port_id] = 1;
-          end
-          wr_rsp_credit_vld[port_id] = 1;
-        end
-        else begin
-          // Send VC credit per port
-          for (int vc_num = 0; vc_num < (2**cfg.req_vc_width); vc_num++) begin
-            if(cfg.max_number_of_vc_wr_rsp_credit[port_id][vc_num] > upli_wr_rsp_channel_credit_vc[port_id][vc_num]) begin
-              wr_rsp_pool_or_vc_credit_to_send[port_id] = 0;
-              wr_rsp_credit_vc[port_id] = vc_num;
-              if ( (cfg.max_number_of_vc_wr_rsp_credit[port_id][vc_num] - upli_wr_rsp_channel_credit_vc[port_id][vc_num]) > (2**cfg.wr_rsp_credit_port_num_width)) begin
-                wr_rsp_credit_num[port_id] = 2**cfg.wr_rsp_credit_port_num_width;
-                upli_wr_rsp_channel_credit_vc[port_id][vc_num] += 2**cfg.wr_rsp_credit_port_num_width;
-              end
-              else begin
-                wr_rsp_credit_num[port_id] = cfg.max_number_of_vc_wr_rsp_credit[port_id][vc_num] - upli_wr_rsp_channel_credit_vc[port_id][vc_num];
-                upli_wr_rsp_channel_credit_vc[port_id][vc_num] += cfg.max_number_of_vc_wr_rsp_credit[port_id][vc_num] - upli_wr_rsp_channel_credit_vc[port_id][vc_num];
-                credit_init_done_vc[port_id][vc_num] = 1;
-              end
-              wr_rsp_credit_vld[port_id] = 1;
-              break;
-            end
-          end
-        end
-      end
-
-      `ORIG_DRV_CB.wr_rsp_credit_pool          <= wr_rsp_pool_or_vc_credit_to_send;
-      `ORIG_DRV_CB.wr_rsp_credit_port0_vc      <= wr_rsp_credit_vc[0];
-      `ORIG_DRV_CB.wr_rsp_credit_port0_num     <= wr_rsp_credit_vc[0];
-      if (cfg.bifurgation_mode inside {UPLI_BIF_X2_2, UPLI_BIF_X1_4}) begin
-        `ORIG_DRV_CB.wr_rsp_credit_port1_vc    <= wr_rsp_credit_vc[1];
-        `ORIG_DRV_CB.wr_rsp_credit_port1_num   <= wr_rsp_credit_vc[1];
-        if (cfg.bifurgation_mode inside {UPLI_BIF_X2_2, UPLI_BIF_X1_4}) begin
-          `ORIG_DRV_CB.wr_rsp_credit_port2_vc  <= wr_rsp_credit_vc[2];
-          `ORIG_DRV_CB.wr_rsp_credit_port2_num <= wr_rsp_credit_vc[2];
-          `ORIG_DRV_CB.wr_rsp_credit_port3_vc  <= wr_rsp_credit_vc[3];
-          `ORIG_DRV_CB.wr_rsp_credit_port3_num <= wr_rsp_credit_vc[3];
-        end
-      end
-      `ORIG_DRV_CB.wr_rsp_credit_vld    <= wr_rsp_credit_vld;
-      @(`ORIG_DRV_CB);
-      `ORIG_DRV_CB.wr_rsp_credit_vld    <= 0;
-      wr_rsp_credit_vld                 = 0;
-      wr_rsp_pool_or_vc_credit_to_send  = 0;
-
-      for (int port_id = 0; port_id < 2**cfg.req_port_id_width; port_id++) begin
-        if ((credit_init_done_pool[port_id] == 1) && ($countones(credit_init_done_vc[port_id]) == cfg.num_of_vc)) begin
-          upli_wr_rsp_channel_credit_init_done[port_id] = 1;
-        end
-        else begin
-          upli_wr_rsp_channel_credit_init_done[port_id] = 0;
-        end
-      end
-
-      `ORIG_DRV_CB.wr_rsp_credit_init_done <= upli_wr_rsp_channel_credit_init_done;
-
-    end
-    // Send credit as per packet received in TLM port.
-    else begin
-      if (upli_wr_rsp_credit_q.size() > 0) begin
-        xact = upli_wr_rsp_credit_q.pop_front();
-        if (xact.wr_rsp_credit_vld > 0) begin
-          `ORIG_DRV_CB.wr_rsp_credit_pool          <= xact.wr_rsp_credit_pool;
-          `ORIG_DRV_CB.wr_rsp_credit_port0_vc      <= xact.wr_rsp_credit_port0_vc;
-          `ORIG_DRV_CB.wr_rsp_credit_port0_num     <= xact.wr_rsp_credit_port0_num;
-          if (cfg.bifurgation_mode inside {UPLI_BIF_X2_2, UPLI_BIF_X1_4}) begin
-            `ORIG_DRV_CB.wr_rsp_credit_port1_vc    <= xact.wr_rsp_credit_port1_vc;
-            `ORIG_DRV_CB.wr_rsp_credit_port1_num   <= xact.wr_rsp_credit_port1_num;
-            if (cfg.bifurgation_mode inside {UPLI_BIF_X2_2, UPLI_BIF_X1_4}) begin
-              `ORIG_DRV_CB.wr_rsp_credit_port2_vc  <= xact.wr_rsp_credit_port2_vc;
-              `ORIG_DRV_CB.wr_rsp_credit_port2_num <= xact.wr_rsp_credit_port2_num;
-              `ORIG_DRV_CB.wr_rsp_credit_port3_vc  <= xact.wr_rsp_credit_port3_vc;
-              `ORIG_DRV_CB.wr_rsp_credit_port3_num <= xact.wr_rsp_credit_port3_num;
-            end
-          end
-          `ORIG_DRV_CB.wr_rsp_credit_vld    <= xact.wr_rsp_credit_vld;
-        end
-        `ORIG_DRV_CB.wr_rsp_credit_init_done    <= xact.wr_rsp_credit_vld;
-        @(`ORIG_DRV_CB);
-        `ORIG_DRV_CB.wr_rsp_credit_vld    <= 0;
-      end
-      else begin
-        @(`ORIG_DRV_CB);
-      end
-    end
-
+  // [p2p] bring-up: release cfg.max_number_of_pool_wr_rsp_credit[0] Pool credits on
+  // port 0, then WrRspCreditInitDone[0]. No credit return yet.
+  int remaining;
+  int n;
+  wait (is_orig_if_handshake_done == 1);   // these credits travel on the Orig->Comp connection
+  @(`ORIG_DRV_CB);
+  remaining = cfg.max_number_of_pool_wr_rsp_credit[0];
+  while (remaining > 0) begin
+    n = (remaining > 4) ? 4 : remaining;   // *Num is 2 bits = value+1
+    `ORIG_DRV_CB.wr_rsp_credit_vld       <= 4'b0001;
+    `ORIG_DRV_CB.wr_rsp_credit_pool      <= 4'b0001;
+    `ORIG_DRV_CB.wr_rsp_credit_port0_vc  <= 2'd0;
+    `ORIG_DRV_CB.wr_rsp_credit_port0_num <= n - 1;
+    @(`ORIG_DRV_CB);
+    remaining -= n;
   end
-
+  `ORIG_DRV_CB.wr_rsp_credit_vld       <= 4'b0000;
+  `ORIG_DRV_CB.wr_rsp_credit_init_done <= 4'b0001;   // stays high until reset
 endtask: drive_wr_rsp_credits
+
 
 // ==================================================================
 task ualink_upli_orignator_active_common::drive_rd_rsp_credits();
-
-  bit [`UPLI_MAX_RD_RSP_CREDIT_POOL_WIDTH-1:0] rd_rsp_pool_or_vc_credit_to_send;
-  bit [`UPLI_MAX_RD_RSP_CREDIT_POOL_WIDTH-1:0] rd_rsp_credit_vld;
-  bit [`UPLI_MAX_RD_RSP_CREDIT_PORT0_NUM_WIDTH-1:0] rd_rsp_credit_num[(2**`UPLI_MAX_REQ_PORT_ID_WIDTH)-1:0];
-  bit [`UPLI_MAX_RD_RSP_CREDIT_PORT0_VC_WIDTH-1:0] rd_rsp_credit_vc[(2**`UPLI_MAX_REQ_VC_WIDTH)-1:0];
-  bit credit_init_done_pool[(2**`UPLI_MAX_REQ_PORT_ID_WIDTH)-1:0];
-  bit [`UPLI_MAX_RD_RSP_CREDIT_PORT0_VC_WIDTH-1:0] credit_init_done_vc[(2**`UPLI_MAX_REQ_PORT_ID_WIDTH)-1:0];
-
-  forever begin
-
-    if (cfg.send_credit_auto) begin
-      for (int port_id = 0; port_id < 2**cfg.req_port_id_width; port_id++) begin
-        // Send pool credit first
-        if(cfg.max_number_of_pool_rd_rsp_credit[port_id] > upli_rd_rsp_channel_credit_pool[port_id]) begin
-          rd_rsp_pool_or_vc_credit_to_send[port_id] = 1;
-          if ( (cfg.max_number_of_pool_rd_rsp_credit[port_id] - upli_rd_rsp_channel_credit_pool[port_id]) > (2**cfg.rd_rsp_credit_port_num_width)) begin
-            rd_rsp_credit_num[port_id] = 2**cfg.rd_rsp_credit_port_num_width;
-            upli_rd_rsp_channel_credit_pool[port_id] += 2**cfg.rd_rsp_credit_port_num_width;
-          end
-          else begin
-            rd_rsp_credit_num[port_id] = cfg.max_number_of_pool_rd_rsp_credit[port_id] - upli_rd_rsp_channel_credit_pool[port_id];
-            upli_rd_rsp_channel_credit_pool[port_id] += cfg.max_number_of_pool_rd_rsp_credit[port_id] - upli_rd_rsp_channel_credit_pool[port_id];
-            credit_init_done_pool[port_id] = 1;
-          end
-          rd_rsp_credit_vld[port_id] = 1;
-        end
-        else begin
-          // Send VC credit per port
-          for (int vc_num = 0; vc_num < (2**cfg.req_vc_width); vc_num++) begin
-            if(cfg.max_number_of_vc_rd_rsp_credit[port_id][vc_num] > upli_rd_rsp_channel_credit_vc[port_id][vc_num]) begin
-              rd_rsp_pool_or_vc_credit_to_send[port_id] = 0;
-              rd_rsp_credit_vc[port_id] = vc_num;
-              if ( (cfg.max_number_of_vc_rd_rsp_credit[port_id][vc_num] - upli_rd_rsp_channel_credit_vc[port_id][vc_num]) > (2**cfg.rd_rsp_credit_port_num_width)) begin
-                rd_rsp_credit_num[port_id] = 2**cfg.rd_rsp_credit_port_num_width;
-                upli_rd_rsp_channel_credit_vc[port_id][vc_num] += 2**cfg.rd_rsp_credit_port_num_width;
-              end
-              else begin
-                rd_rsp_credit_num[port_id] = cfg.max_number_of_vc_rd_rsp_credit[port_id][vc_num] - upli_rd_rsp_channel_credit_vc[port_id][vc_num];
-                upli_rd_rsp_channel_credit_vc[port_id][vc_num] += cfg.max_number_of_vc_rd_rsp_credit[port_id][vc_num] - upli_rd_rsp_channel_credit_vc[port_id][vc_num];
-                credit_init_done_vc[port_id][vc_num] = 1;
-              end
-              rd_rsp_credit_vld[port_id] = 1;
-              break;
-            end
-          end
-        end
-      end
-
-      `ORIG_DRV_CB.rd_rsp_credit_pool          <= rd_rsp_pool_or_vc_credit_to_send;
-      `ORIG_DRV_CB.rd_rsp_credit_port0_vc      <= rd_rsp_credit_vc[0];
-      `ORIG_DRV_CB.rd_rsp_credit_port0_num     <= rd_rsp_credit_vc[0];
-      if (cfg.bifurgation_mode inside {UPLI_BIF_X2_2, UPLI_BIF_X1_4}) begin
-        `ORIG_DRV_CB.rd_rsp_credit_port1_vc    <= rd_rsp_credit_vc[1];
-        `ORIG_DRV_CB.rd_rsp_credit_port1_num   <= rd_rsp_credit_vc[1];
-        if (cfg.bifurgation_mode inside {UPLI_BIF_X2_2, UPLI_BIF_X1_4}) begin
-          `ORIG_DRV_CB.rd_rsp_credit_port2_vc  <= rd_rsp_credit_vc[2];
-          `ORIG_DRV_CB.rd_rsp_credit_port2_num <= rd_rsp_credit_vc[2];
-          `ORIG_DRV_CB.rd_rsp_credit_port3_vc  <= rd_rsp_credit_vc[3];
-          `ORIG_DRV_CB.rd_rsp_credit_port3_num <= rd_rsp_credit_vc[3];
-        end
-      end
-      `ORIG_DRV_CB.rd_rsp_credit_vld    <= rd_rsp_credit_vld;
-      @(`ORIG_DRV_CB);
-      `ORIG_DRV_CB.rd_rsp_credit_vld    <= 0;
-      rd_rsp_credit_vld                 = 0;
-      rd_rsp_pool_or_vc_credit_to_send  = 0;
-
-      for (int port_id = 0; port_id < 2**cfg.req_port_id_width; port_id++) begin
-        if ((credit_init_done_pool[port_id] == 1) && ($countones(credit_init_done_vc[port_id]) == cfg.num_of_vc)) begin
-          upli_rd_rsp_channel_credit_init_done[port_id] = 1;
-        end
-        else begin
-          upli_rd_rsp_channel_credit_init_done[port_id] = 0;
-        end
-      end
-
-      `ORIG_DRV_CB.rd_rsp_credit_init_done <= upli_rd_rsp_channel_credit_init_done;
-
-    end
-    // Send credit as per packet received in TLM port.
-    else begin
-      if (upli_rd_rsp_credit_q.size() > 0) begin
-        xact = upli_rd_rsp_credit_q.pop_front();
-        if (xact.rd_rsp_credit_vld > 0) begin
-          `ORIG_DRV_CB.rd_rsp_credit_pool          <= xact.rd_rsp_credit_pool;
-          `ORIG_DRV_CB.rd_rsp_credit_port0_vc      <= xact.rd_rsp_credit_port0_vc;
-          `ORIG_DRV_CB.rd_rsp_credit_port0_num     <= xact.rd_rsp_credit_port0_num;
-          if (cfg.bifurgation_mode inside {UPLI_BIF_X2_2, UPLI_BIF_X1_4}) begin
-            `ORIG_DRV_CB.rd_rsp_credit_port1_vc    <= xact.rd_rsp_credit_port1_vc;
-            `ORIG_DRV_CB.rd_rsp_credit_port1_num   <= xact.rd_rsp_credit_port1_num;
-            if (cfg.bifurgation_mode inside {UPLI_BIF_X2_2, UPLI_BIF_X1_4}) begin
-              `ORIG_DRV_CB.rd_rsp_credit_port2_vc  <= xact.rd_rsp_credit_port2_vc;
-              `ORIG_DRV_CB.rd_rsp_credit_port2_num <= xact.rd_rsp_credit_port2_num;
-              `ORIG_DRV_CB.rd_rsp_credit_port3_vc  <= xact.rd_rsp_credit_port3_vc;
-              `ORIG_DRV_CB.rd_rsp_credit_port3_num <= xact.rd_rsp_credit_port3_num;
-            end
-          end
-          `ORIG_DRV_CB.rd_rsp_credit_vld    <= xact.rd_rsp_credit_vld;
-        end
-        `ORIG_DRV_CB.rd_rsp_credit_init_done    <= xact.rd_rsp_credit_vld;
-        @(`ORIG_DRV_CB);
-        `ORIG_DRV_CB.rd_rsp_credit_vld    <= 0;
-      end
-      else begin
-        @(`ORIG_DRV_CB);
-      end
-    end
-
+  // [p2p] bring-up: release cfg.max_number_of_pool_rd_rsp_credit[0] Pool credits on
+  // port 0, then RdRspCreditInitDone[0]. No credit return yet.
+  int remaining;
+  int n;
+  wait (is_orig_if_handshake_done == 1);   // these credits travel on the Orig->Comp connection
+  @(`ORIG_DRV_CB);
+  remaining = cfg.max_number_of_pool_rd_rsp_credit[0];
+  while (remaining > 0) begin
+    n = (remaining > 4) ? 4 : remaining;   // *Num is 2 bits = value+1
+    `ORIG_DRV_CB.rd_rsp_credit_vld       <= 4'b0001;
+    `ORIG_DRV_CB.rd_rsp_credit_pool      <= 4'b0001;
+    `ORIG_DRV_CB.rd_rsp_credit_port0_vc  <= 2'd0;
+    `ORIG_DRV_CB.rd_rsp_credit_port0_num <= n - 1;
+    @(`ORIG_DRV_CB);
+    remaining -= n;
   end
-
+  `ORIG_DRV_CB.rd_rsp_credit_vld       <= 4'b0000;
+  `ORIG_DRV_CB.rd_rsp_credit_init_done <= 4'b0001;   // stays high until reset
 endtask: drive_rd_rsp_credits
+
 
 // ==================================================================
 function bit ualink_upli_orignator_active_common::check_credit_to_send_req(ualink_upli_orignator_transaction xact);
@@ -641,5 +462,66 @@ task ualink_upli_orignator_active_common::drive_orig_data_beats(ualink_upli_orig
   `ORIG_DRV_CB.orig_data_last <= 1'b0;
   `uvm_info("UPLI_ORIG_DATA", $sformatf("Drove Write ReqTag=0x%0h with %0d OrigData beat(s)", xact.req_tag, nbeats), UVM_MEDIUM)
 endtask: drive_orig_data_beats
+
+// ==================================================================
+// [p2p] collect_wr_responses: one transaction per WrRsp beat
+task ualink_upli_orignator_active_common::collect_wr_responses();
+  ualink_upli_orignator_transaction r;
+  forever begin
+    @(`ORIG_MON_CB);
+    if (`ORIG_MON_CB.wr_rsp_vld === 1'b1) begin
+      r = ualink_upli_orignator_transaction::type_id::create("rx_wr_rsp");
+      r.wr_rsp_vld             = 1;
+      r.wr_rsp_port_id         = `ORIG_MON_CB.wr_rsp_port_id;
+      r.wr_rsp_auth_tag        = `ORIG_MON_CB.wr_rsp_auth_tag;
+      r.wr_rsp_src_phys_acc_id = `ORIG_MON_CB.wr_rsp_src_phys_acc_id;
+      r.wr_rsp_dst_phys_acc_id = `ORIG_MON_CB.wr_rsp_dst_phys_acc_id;
+      r.wr_rsp_tag             = `ORIG_MON_CB.wr_rsp_tag;
+      r.wr_rsp_status          = `ORIG_MON_CB.wr_rsp_status;
+      r.wr_rsp_vc              = `ORIG_MON_CB.wr_rsp_vc;
+      r.wr_rsp_pool            = `ORIG_MON_CB.wr_rsp_pool;
+      `uvm_info("UPLI_ORIG_RX", $sformatf("%s received WrRsp Tag=0x%0h Status=%0d",
+                driver.get_full_name(), r.wr_rsp_tag, r.wr_rsp_status), UVM_LOW)
+      driver.rsp_out_ap.write(r);
+    end
+  end
+endtask: collect_wr_responses
+
+// ==================================================================
+// [p2p] collect_rd_responses: one transaction per RdRsp burst (all beats up to RdRspLast)
+task ualink_upli_orignator_active_common::collect_rd_responses();
+  ualink_upli_orignator_transaction r;
+  int n;
+  forever begin
+    @(`ORIG_MON_CB);
+    if (`ORIG_MON_CB.rd_rsp_vld === 1'b1) begin
+      if (r == null) begin
+        r = ualink_upli_orignator_transaction::type_id::create("rx_rd_rsp");
+        r.rd_rsp_vld             = 1;
+        r.rd_rsp_port_id         = `ORIG_MON_CB.rd_rsp_port_id;
+        r.rd_rsp_auth_tag        = `ORIG_MON_CB.rd_rsp_auth_tag;
+        r.rd_rsp_src_phys_acc_id = `ORIG_MON_CB.rd_rsp_src_phys_acc_id;
+        r.rd_rsp_dst_phys_acc_id = `ORIG_MON_CB.rd_rsp_dst_phys_acc_id;
+        r.rd_rsp_tag             = `ORIG_MON_CB.rd_rsp_tag;
+        r.rd_rsp_num_beats       = `ORIG_MON_CB.rd_rsp_num_beats;
+        r.rd_rsp_status          = `ORIG_MON_CB.rd_rsp_status;
+        r.rd_rsp_vc              = `ORIG_MON_CB.rd_rsp_vc;
+        r.rd_rsp_pool            = `ORIG_MON_CB.rd_rsp_pool;
+        r.rd_rsp_data            = new[0];
+      end
+      n = r.rd_rsp_data.size();
+      r.rd_rsp_data = new[n+1](r.rd_rsp_data);
+      r.rd_rsp_data[n] = `ORIG_MON_CB.rd_rsp_data;
+      r.rd_rsp_data_error |= `ORIG_MON_CB.rd_rsp_data_error;
+      if (`ORIG_MON_CB.rd_rsp_last === 1'b1) begin
+        r.rd_rsp_last = 1;
+        `uvm_info("UPLI_ORIG_RX", $sformatf("%s received RdRsp Tag=0x%0h Status=%0d with %0d data beat(s)",
+                  driver.get_full_name(), r.rd_rsp_tag, r.rd_rsp_status, r.rd_rsp_data.size()), UVM_LOW)
+        driver.rsp_out_ap.write(r);
+        r = null;
+      end
+    end
+  end
+endtask: collect_rd_responses
 
 `endif // UALINK_UPLI_ORIGNATOR_ACTIVE_COMMON_SV

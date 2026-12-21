@@ -19,6 +19,9 @@ class ualink_upli_config extends uvm_object;
 
   // Configure to send autmatic credits based on number of configured credits.
   bit send_credit_auto;
+  // [p2p] completer answers every request it receives:
+  //       Read/AtomicR -> read response with data, others -> write response
+  bit auto_response = 0;
 
   // Maximum number of Request credit to send by Completer to Originator
   int unsigned max_number_of_pool_request_cmd_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH];

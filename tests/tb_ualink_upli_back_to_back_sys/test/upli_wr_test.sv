@@ -23,8 +23,8 @@ class upli_wr_test extends ualink_upli_base_test;
 
   virtual function void build_phase(uvm_phase phase);
     super.build_phase(phase);
-    m_cfg.comp_cfg[0].max_number_of_pool_request_cmd_credit[0] = 4;
-    m_cfg.comp_cfg[0].max_number_of_pool_orig_data_credit[0]   = 8;
+    m_tl_cfg.comp_cfg[0].max_number_of_pool_request_cmd_credit[0] = 4;
+    m_tl_cfg.comp_cfg[0].max_number_of_pool_orig_data_credit[0]   = 8;
   endfunction
 
   virtual task run_phase(uvm_phase phase);

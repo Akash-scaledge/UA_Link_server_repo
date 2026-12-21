@@ -11,6 +11,19 @@ class ualink_upli_basic_env extends uvm_env;
   ualink_upli_env upli_env;
   ualink_tl_env tl_env;
 
+  // [p2p] Accelerator B stack + TL-A <-> TL-B pass-through
+  ualink_upli_cust_config upli_cfg_b;
+  ualink_upli_cust_config tl_cfg;
+  ualink_upli_cust_config tl_cfg_b;
+  ualink_upli_env         upli_env_b;
+  ualink_tl_env           tl_env_b;
+  uvm_tlm_analysis_fifo #(ualink_upli_completer_transaction) a2b_req_fifo;  // TL-A completer -> TL-B originator
+  uvm_tlm_analysis_fifo #(ualink_upli_orignator_transaction) b2a_rsp_fifo;  // TL-B originator -> TL-A completer
+  uvm_tlm_analysis_fifo #(ualink_upli_completer_transaction) b2a_req_fifo;  // TL-B completer -> TL-A originator
+  uvm_tlm_analysis_fifo #(ualink_upli_orignator_transaction) a2b_rsp_fifo;  // TL-A originator -> TL-B completer
+  extern virtual function void connect_phase(uvm_phase phase);
+  extern virtual task run_phase(uvm_phase phase);
+
   extern function new(string name = "ualink_upli_basic_env", uvm_component parent);
 
   extern virtual function void build_phase(uvm_phase phase);
@@ -35,8 +48,50 @@ function void ualink_upli_basic_env::build_phase(uvm_phase phase);
   end
 
   uvm_config_db#(ualink_upli_env_config)::set(this,"upli_env","upli_cfg",upli_cfg);
-    uvm_config_db#(ualink_upli_env_config)::set(this,"tl_env","tl_upli_cfg",upli_cfg);    //USED FOR DEBUG
+  // [p2p] TL agents use their own configs (m_tl_cfg / m_tl_cfg_b from the test)
+  if (!uvm_config_db#(ualink_upli_cust_config)::get(this, "", "tl_cfg", tl_cfg))
+    tl_cfg = upli_cfg;   // older tests: fall back to the shared config
+  uvm_config_db#(ualink_upli_env_config)::set(this,"tl_env","tl_upli_cfg",tl_cfg);
+
+  upli_env_b = ualink_upli_env::type_id::create("upli_env_b", this);
+  tl_env_b   = ualink_tl_env::type_id::create("tl_env_b", this);
+  if (!uvm_config_db#(ualink_upli_cust_config)::get(this, "", "upli_cfg_b", upli_cfg_b))
+    `uvm_fatal(get_full_name(), "Didn't get upli_cfg_b (Accelerator B config) from config_db")
+  if (!uvm_config_db#(ualink_upli_cust_config)::get(this, "", "tl_cfg_b", tl_cfg_b))
+    tl_cfg_b = upli_cfg_b;
+  uvm_config_db#(ualink_upli_env_config)::set(this,"upli_env_b","upli_cfg",upli_cfg_b);
+  uvm_config_db#(ualink_upli_env_config)::set(this,"tl_env_b","tl_upli_cfg",tl_cfg_b);
+
+  a2b_req_fifo = new("a2b_req_fifo", this);
+  b2a_rsp_fifo = new("b2a_rsp_fifo", this);
+  b2a_req_fifo = new("b2a_req_fifo", this);
+  a2b_rsp_fifo = new("a2b_rsp_fifo", this);
 
 endfunction: build_phase
+
+// [p2p] TL-A <-> TL-B pass-through connections
+function void ualink_upli_basic_env::connect_phase(uvm_phase phase);
+  super.connect_phase(phase);
+  tl_env.tl_rx_agent.comp_driver.req_out_ap.connect(a2b_req_fifo.analysis_export);
+  tl_env_b.tl_tx_agent.orig_driver.rsp_out_ap.connect(b2a_rsp_fifo.analysis_export);
+  tl_env_b.tl_rx_agent.comp_driver.req_out_ap.connect(b2a_req_fifo.analysis_export);
+  tl_env.tl_tx_agent.orig_driver.rsp_out_ap.connect(a2b_rsp_fifo.analysis_export);
+endfunction: connect_phase
+
+// [p2p] forwarding sequences run for the whole simulation (no objection)
+task ualink_upli_basic_env::run_phase(uvm_phase phase);
+  ualink_p2p_fwd_req_seq req_a2b, req_b2a;
+  ualink_p2p_fwd_rsp_seq rsp_b2a, rsp_a2b;
+  req_a2b = ualink_p2p_fwd_req_seq::type_id::create("req_a2b");  req_a2b.fifo = a2b_req_fifo;
+  rsp_b2a = ualink_p2p_fwd_rsp_seq::type_id::create("rsp_b2a");  rsp_b2a.fifo = b2a_rsp_fifo;
+  req_b2a = ualink_p2p_fwd_req_seq::type_id::create("req_b2a");  req_b2a.fifo = b2a_req_fifo;
+  rsp_a2b = ualink_p2p_fwd_rsp_seq::type_id::create("rsp_a2b");  rsp_a2b.fifo = a2b_rsp_fifo;
+  fork
+    req_a2b.start(tl_env_b.tl_tx_agent.orig_sequencer);   // A's requests  -> out of TL-B
+    rsp_b2a.start(tl_env.tl_rx_agent.comp_sequencer);     // B's responses -> out of TL-A
+    req_b2a.start(tl_env.tl_tx_agent.orig_sequencer);     // B's requests  -> out of TL-A
+    rsp_a2b.start(tl_env_b.tl_rx_agent.comp_sequencer);   // A's responses -> out of TL-B
+  join_none
+endtask: run_phase
 
 `endif // UALINK_upli_basic_env_SV

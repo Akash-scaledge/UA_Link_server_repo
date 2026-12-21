@@ -78,6 +78,16 @@ module ualink_upli_top;
     .upli_if     (upli_if)
   );
 
+  // [p2p] Accelerator B: its own UPLI interface (2 link pairs) and wrapper
+  ualink_upli_interface upli_if_b (
+    .upli_clk    (upli_clk),
+    .upli_resetn (upli_resetn)
+  );
+
+  upli_hdl_wrapper u_upli_hdl_wrapper_b (
+    .upli_if     (upli_if_b)
+  );
+
   // --------------------------------------------------------------------------
   // UVM Config DB
   // --------------------------------------------------------------------------
@@ -88,6 +98,7 @@ module ualink_upli_top;
       "upli_vif",
       upli_if
     );
+    uvm_config_db#(virtual ualink_upli_interface)::set(null, "*", "upli_vif_b", upli_if_b);  // [p2p]
     
     
   end

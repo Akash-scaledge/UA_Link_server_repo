@@ -24,7 +24,7 @@ class upli_hndshk_test extends ualink_upli_base_test;
   virtual function void build_phase(uvm_phase phase);
     super.build_phase(phase);
     // comp_cfg[0] is the config used by tl_env.tl_rx_agent (TL completer, link 0)
-    m_cfg.comp_cfg[0].max_number_of_pool_request_cmd_credit[0] = 4;
+    m_tl_cfg.comp_cfg[0].max_number_of_pool_request_cmd_credit[0] = 4;
   endfunction
 
   // Waits until all 4 handshake signals of one link are high, or times out.
