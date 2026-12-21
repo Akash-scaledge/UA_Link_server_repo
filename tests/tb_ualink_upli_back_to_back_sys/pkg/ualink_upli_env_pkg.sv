@@ -26,6 +26,7 @@ package ualink_upli_env_pkg;
 
   `include "upli_rd_wr_test.sv"   // after all sequences
   `include "upli_p2p_test.sv"         // [p2p] after all sequences
+  `include "upli_credit_return_test.sv"   // [credit-ret] after upli_p2p_test
 
 endpackage: ualink_upli_env_pkg
 

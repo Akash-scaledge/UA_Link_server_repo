@@ -32,6 +32,12 @@ class ualink_upli_orignator_active_common #(
   //Queue to store UPLI Read response credit update packet
   ualink_upli_orignator_transaction upli_rd_rsp_credit_q[$];
 
+  // [credit-ret] one entry per WrRsp / RdRsp beat received, per port:
+  //              -1 = Pool credit, 0..3 = VC credit. Given back by drive_*_rsp_credits().
+  int wr_rsp_credit_ret_q[`UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH][$];
+  int rd_rsp_credit_ret_q[`UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH][$];
+  extern virtual task track_consumed_credits();
+
   // Current TDM port value.
   bit [`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0] current_tdm_val;
 
@@ -137,6 +143,7 @@ task ualink_upli_orignator_active_common::start();
     drive_rd_rsp_credits();
     collect_wr_responses();   // [p2p]
     collect_rd_responses();   // [p2p]
+    track_consumed_credits();   // [credit-ret]
   join_none
 
   wait fork;
@@ -168,6 +175,8 @@ task ualink_upli_orignator_active_common::update_on_reset();
 
   upli_wr_rsp_credit_q.delete();
   upli_rd_rsp_credit_q.delete();
+  foreach (wr_rsp_credit_ret_q[i]) wr_rsp_credit_ret_q[i].delete();   // [credit-ret]
+  foreach (rd_rsp_credit_ret_q[i]) rd_rsp_credit_ret_q[i].delete();
 
   current_tdm_val = 0;
   tdm_set_to_port_id_after_reset = 0;
@@ -339,10 +348,17 @@ endtask: drive_orig_data_channel
 
 // ==================================================================
 task ualink_upli_orignator_active_common::drive_wr_rsp_credits();
-  // [p2p] bring-up: release cfg.max_number_of_pool_wr_rsp_credit[0] Pool credits on
-  // port 0, then WrRspCreditInitDone[0]. No credit return yet.
+  // [p2p] Releases cfg.max_number_of_pool_wr_rsp_credit[0] Pool credits on port 0,
+  // then WrRspCreditInitDone[0].
+  // [credit-ret] Then gives back one WrRsp credit per WrRsp received, on the same
+  // port and as the same Pool/VC credit, up to 4 per port per cycle.
   int remaining;
   int n;
+  bit [`UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH-1:0]       vld;
+  bit [`UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH-1:0]       pool;
+  bit [`UPLI_MAX_WR_RSP_CREDIT_PORT0_VC_WIDTH-1:0]  vc[`UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH];
+  bit [`UPLI_MAX_WR_RSP_CREDIT_PORT0_NUM_WIDTH-1:0] num[`UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH];
+
   wait (is_orig_if_handshake_done == 1);   // these credits travel on the Orig->Comp connection
   @(`ORIG_DRV_CB);
   remaining = cfg.max_number_of_pool_wr_rsp_credit[0];
@@ -357,15 +373,42 @@ task ualink_upli_orignator_active_common::drive_wr_rsp_credits();
   end
   `ORIG_DRV_CB.wr_rsp_credit_vld       <= 4'b0000;
   `ORIG_DRV_CB.wr_rsp_credit_init_done <= 4'b0001;   // stays high until reset
+
+  if (!cfg.credit_return) return;
+  forever begin
+    @(`ORIG_DRV_CB);
+    for (int p = 0; p < `UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH; p++)
+      next_credit_return(wr_rsp_credit_ret_q[p], vld[p], pool[p], vc[p], num[p]);
+    `ORIG_DRV_CB.wr_rsp_credit_vld       <= vld;
+    `ORIG_DRV_CB.wr_rsp_credit_pool      <= pool;
+    `ORIG_DRV_CB.wr_rsp_credit_port0_vc  <= vc[0];
+    `ORIG_DRV_CB.wr_rsp_credit_port1_vc  <= vc[1];
+    `ORIG_DRV_CB.wr_rsp_credit_port2_vc  <= vc[2];
+    `ORIG_DRV_CB.wr_rsp_credit_port3_vc  <= vc[3];
+    `ORIG_DRV_CB.wr_rsp_credit_port0_num <= num[0];
+    `ORIG_DRV_CB.wr_rsp_credit_port1_num <= num[1];
+    `ORIG_DRV_CB.wr_rsp_credit_port2_num <= num[2];
+    `ORIG_DRV_CB.wr_rsp_credit_port3_num <= num[3];
+    if (vld != 0)
+      `uvm_info("UPLI_CREDIT_RET", $sformatf("%s returns WrRsp credit(s): vld=%b pool=%b port0 num=%0d",
+                driver.get_full_name(), vld, pool, num[0] + 1), UVM_HIGH)
+  end
 endtask: drive_wr_rsp_credits
 
 
 // ==================================================================
 task ualink_upli_orignator_active_common::drive_rd_rsp_credits();
-  // [p2p] bring-up: release cfg.max_number_of_pool_rd_rsp_credit[0] Pool credits on
-  // port 0, then RdRspCreditInitDone[0]. No credit return yet.
+  // [p2p] Releases cfg.max_number_of_pool_rd_rsp_credit[0] Pool credits on port 0,
+  // then RdRspCreditInitDone[0].
+  // [credit-ret] Then gives back one RdRsp credit per RdRsp beat received, on the
+  // same port and as the same Pool/VC credit, up to 4 per port per cycle.
   int remaining;
   int n;
+  bit [`UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH-1:0]       vld;
+  bit [`UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH-1:0]       pool;
+  bit [`UPLI_MAX_RD_RSP_CREDIT_PORT0_VC_WIDTH-1:0]  vc[`UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH];
+  bit [`UPLI_MAX_RD_RSP_CREDIT_PORT0_NUM_WIDTH-1:0] num[`UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH];
+
   wait (is_orig_if_handshake_done == 1);   // these credits travel on the Orig->Comp connection
   @(`ORIG_DRV_CB);
   remaining = cfg.max_number_of_pool_rd_rsp_credit[0];
@@ -380,6 +423,26 @@ task ualink_upli_orignator_active_common::drive_rd_rsp_credits();
   end
   `ORIG_DRV_CB.rd_rsp_credit_vld       <= 4'b0000;
   `ORIG_DRV_CB.rd_rsp_credit_init_done <= 4'b0001;   // stays high until reset
+
+  if (!cfg.credit_return) return;
+  forever begin
+    @(`ORIG_DRV_CB);
+    for (int p = 0; p < `UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH; p++)
+      next_credit_return(rd_rsp_credit_ret_q[p], vld[p], pool[p], vc[p], num[p]);
+    `ORIG_DRV_CB.rd_rsp_credit_vld       <= vld;
+    `ORIG_DRV_CB.rd_rsp_credit_pool      <= pool;
+    `ORIG_DRV_CB.rd_rsp_credit_port0_vc  <= vc[0];
+    `ORIG_DRV_CB.rd_rsp_credit_port1_vc  <= vc[1];
+    `ORIG_DRV_CB.rd_rsp_credit_port2_vc  <= vc[2];
+    `ORIG_DRV_CB.rd_rsp_credit_port3_vc  <= vc[3];
+    `ORIG_DRV_CB.rd_rsp_credit_port0_num <= num[0];
+    `ORIG_DRV_CB.rd_rsp_credit_port1_num <= num[1];
+    `ORIG_DRV_CB.rd_rsp_credit_port2_num <= num[2];
+    `ORIG_DRV_CB.rd_rsp_credit_port3_num <= num[3];
+    if (vld != 0)
+      `uvm_info("UPLI_CREDIT_RET", $sformatf("%s returns RdRsp credit(s): vld=%b pool=%b port0 num=%0d",
+                driver.get_full_name(), vld, pool, num[0] + 1), UVM_HIGH)
+  end
 endtask: drive_rd_rsp_credits
 
 
@@ -523,5 +586,23 @@ task ualink_upli_orignator_active_common::collect_rd_responses();
     end
   end
 endtask: collect_rd_responses
+
+// ==================================================================
+// [credit-ret] track_consumed_credits: every WrRsp and every RdRsp beat received
+// used one credit; queue it to be given back on the same port as the same
+// Pool/VC credit.
+task ualink_upli_orignator_active_common::track_consumed_credits();
+  forever begin
+    @(`ORIG_MON_CB);
+    if (cfg.credit_return) begin
+      if (`ORIG_MON_CB.wr_rsp_vld === 1'b1)
+        wr_rsp_credit_ret_q[`ORIG_MON_CB.wr_rsp_port_id].push_back(
+          (`ORIG_MON_CB.wr_rsp_pool === 1'b1) ? -1 : int'(`ORIG_MON_CB.wr_rsp_vc));
+      if (`ORIG_MON_CB.rd_rsp_vld === 1'b1)
+        rd_rsp_credit_ret_q[`ORIG_MON_CB.rd_rsp_port_id].push_back(
+          (`ORIG_MON_CB.rd_rsp_pool === 1'b1) ? -1 : int'(`ORIG_MON_CB.rd_rsp_vc));
+    end
+  end
+endtask: track_consumed_credits
 
 `endif // UALINK_UPLI_ORIGNATOR_ACTIVE_COMMON_SV

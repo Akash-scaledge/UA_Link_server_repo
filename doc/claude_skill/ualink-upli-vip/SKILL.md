@@ -108,6 +108,11 @@ Key fields: `max_number_of_pool_request_cmd_credit[port]`, `max_number_of_pool_o
 6. Responses: completer drives WrRsp (1 beat, 1 credit) and RdRsp (all beats, one credit per beat,
    `RdRspOffset`, `RdRspLast`). `auto_response`: Read/AtomicR (0x03/0x30) → RdRsp with
    bytes/64 beats (1..4); everything else → WrRsp; status OKAY; tag echoed; src/dst IDs swapped.
+7. Credit return (`[credit-ret]`): after the initial credits, a completer gives back 1 Req credit per
+   Request and 1 OrigData credit per beat received; an originator gives back 1 WrRsp credit per WrRsp
+   and 1 RdRsp credit per beat. Same port, same Pool/VC as used, up to 4 per port per cycle, as soon
+   as the beat is seen (`track_consumed_credits()` queues, `drive_*_credits()` returns via
+   `next_credit_return()` in `ualink_upli_common`). `cfg.credit_return = 0` turns it off.
 
 Commands: Read 0x03, Write 0x28, WriteFull 0x29, WriteMessage 0x2A, AtomicR 0x30, AtomicNR 0x32.
 `ReqLen` = DWs−1; `ReqNumBeats` = beats−1; `ReqCmd[5]=1` means OrigData follows.
@@ -135,6 +140,7 @@ Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `up
 | `upli_wr_test` | one 2-beat Write with OrigData reaches TL-A |
 | `upli_rd_wr_test` | one Read + one Write reach TL-A and are forwarded to TL-B — passes |
 | `upli_p2p_test` | A's Read+Write reach B's app; RdRsp (1 beat) + WrRsp return to A with matching tags |
+| `upli_credit_return_test` | 16 Reads + 16 Writes A→B→A on 2 Req / 2 OrigData / 1 WrRsp / 1 RdRsp credits per link (`+NUM_PAIRS=<n>`) |
 
 New test = sequence (`uvm_sequence #(ualink_upli_orignator_transaction)`, `randomize() with {...}`),
 test extending `ualink_upli_base_test` (set credits in `build_phase`, start on
@@ -153,12 +159,11 @@ sequences it uses** (before `endpackage`). Without credits nothing is ever sent.
 
 ## 8. Open issues and next steps
 
-Next (in order): credit return (completer returns Req/OrigData credits, originator returns WrRsp/RdRsp
-credits, replaying VC/pool) → transaction field constraints → checkers/scoreboard → coverage →
+Next (in order): transaction field constraints → checkers/scoreboard → coverage →
 debug `ualink_tl_tx_flit_transactor` → write TL RX transactor → replace the TLM pass-through with flits.
 
 Known limitations:
-- No credit return: ~4 requests per test before something stalls.
+- Credits return immediately on receipt (no back-pressure / delayed-return model).
 - Port 0 / X4_1 only: config credit arrays and `upli_req_q` were sized by width, not port count.
 - `ualink_upli_env` hard-codes interface indices (all originator agents → if 0, completers → if 1).
 - No parity driven. Completer `*_common` per-beat `comp_mon_ap` writes duplicate (driver + monitor).

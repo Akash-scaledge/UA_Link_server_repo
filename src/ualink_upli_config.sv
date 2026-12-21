@@ -22,6 +22,9 @@ class ualink_upli_config extends uvm_object;
   // [p2p] completer answers every request it receives:
   //       Read/AtomicR -> read response with data, others -> write response
   bit auto_response = 0;
+  // [credit-ret] give a credit back for every beat received: Request/OrigData on a
+  //              completer, WrRsp/RdRsp on an originator. 0 = initial credits only.
+  bit credit_return = 1;
 
   // Maximum number of Request credit to send by Completer to Originator
   int unsigned max_number_of_pool_request_cmd_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH];

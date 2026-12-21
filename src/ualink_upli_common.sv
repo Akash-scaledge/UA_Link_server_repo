@@ -49,6 +49,12 @@ class ualink_upli_common;
 
   bit is_comp_if_handshake_done;
 
+  // [credit-ret] Takes up to 4 credits of one kind (Pool, or one VC) from the
+  //              front of a port's return queue for one cycle of a credit bus.
+  //              Queue entries: -1 = Pool credit, 0..3 = VC credit.
+  extern virtual function void next_credit_return(ref int q[$], output bit vld, output bit pool,
+                                                  output bit [1:0] vc, output bit [1:0] num);
+
   /**
    * CONSTRUCTURE
    */
@@ -100,5 +106,27 @@ task ualink_upli_common::update_on_reset();
   is_comp_if_handshake_done = 0;
 
 endtask: update_on_reset
+
+// ===============================================
+// [credit-ret] One port, one cycle: vld=1 when credits are given back,
+// pool/vc say which credit type, num = credits-1 (*Num is value+1).
+function void ualink_upli_common::next_credit_return(ref int q[$], output bit vld, output bit pool,
+                                                     output bit [1:0] vc, output bit [1:0] num);
+  int kind;
+  int n;
+  vld  = 1'b0;
+  pool = 1'b0;
+  vc   = '0;
+  num  = '0;
+  if (q.size() == 0) return;
+  kind = q[0];
+  n    = 1;
+  while ((n < 4) && (n < q.size()) && (q[n] == kind)) n++;
+  repeat (n) void'(q.pop_front());
+  vld  = 1'b1;
+  pool = (kind < 0);
+  vc   = (kind < 0) ? 2'd0 : kind[1:0];
+  num  = n - 1;
+endfunction: next_credit_return
 
 `endif // UALINK_UPLI_COMMON_SV

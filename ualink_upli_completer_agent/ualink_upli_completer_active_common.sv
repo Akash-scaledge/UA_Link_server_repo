@@ -19,6 +19,12 @@ class ualink_upli_completer_active_common #(
   // [p2p] responses waiting to be driven
   ualink_upli_completer_transaction wr_rsp_q[$];
   ualink_upli_completer_transaction rd_rsp_q[$];
+
+  // [credit-ret] one entry per Request / OrigData beat received, per port:
+  //              -1 = Pool credit, 0..3 = VC credit. Given back by drive_*_credits().
+  int req_credit_ret_q[`UPLI_MAX_REQ_CREDIT_VLD_WIDTH][$];
+  int orig_data_credit_ret_q[`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH][$];
+  extern virtual task track_consumed_credits();
   // [p2p] collects each Request + its OrigData beats; builds auto responses
   extern virtual task collect_requests();
   extern virtual function void make_response(ualink_upli_completer_transaction t);
@@ -107,6 +113,7 @@ task ualink_upli_completer_active_common::start();
   fork
     interface_connection_handshake();
     collect_requests();   // [p2p]
+    track_consumed_credits();   // [credit-ret]
 
     drive_wr_rsp_channel();
     drive_rd_rsp_channel();
@@ -137,7 +144,12 @@ endtask: initialize_signals
 
 // ==================================================================
 task ualink_upli_completer_active_common::update_on_reset();
-
+  // [credit-ret] clear credit counters (was missing) and pending credit returns
+  super.update_on_reset();
+  wr_rsp_q.delete();
+  rd_rsp_q.delete();
+  foreach (req_credit_ret_q[i])       req_credit_ret_q[i].delete();
+  foreach (orig_data_credit_ret_q[i]) orig_data_credit_ret_q[i].delete();
 endtask: update_on_reset
 
 // ==================================================================
@@ -225,11 +237,16 @@ endtask: drive_rd_rsp_channel
 
 // ==================================================================
 task ualink_upli_completer_active_common::drive_req_credits();
-  // [hndshk] drive_req_credits: bring-up version.
-  // Releases cfg.max_number_of_pool_request_cmd_credit[0] Pool credits on
-  // port 0, then asserts ReqCreditInitDone[0] (spec 2.6). No credit return yet.
+  // [hndshk] Releases cfg.max_number_of_pool_request_cmd_credit[0] Pool credits on
+  // port 0, then asserts ReqCreditInitDone[0] (spec 2.6).
+  // [credit-ret] Then gives back one Request credit per Request received, on the
+  // same port and as the same Pool/VC credit, up to 4 per port per cycle.
   int remaining;
   int n;
+  bit [`UPLI_MAX_REQ_CREDIT_VLD_WIDTH-1:0]       vld;
+  bit [`UPLI_MAX_REQ_CREDIT_VLD_WIDTH-1:0]       pool;
+  bit [`UPLI_MAX_REQ_CREDIT_PORT0_VC_WIDTH-1:0]  vc[`UPLI_MAX_REQ_CREDIT_VLD_WIDTH];
+  bit [`UPLI_MAX_REQ_CREDIT_PORT0_NUM_WIDTH-1:0] num[`UPLI_MAX_REQ_CREDIT_VLD_WIDTH];
 
   // Credits only after the Completer->Originator connection (spec 4.3)
   wait (is_comp_if_handshake_done == 1);
@@ -247,15 +264,40 @@ task ualink_upli_completer_active_common::drive_req_credits();
   end
   `COMP_DRV_CB.req_credit_vld       <= 4'b0000;
   `COMP_DRV_CB.req_credit_init_done <= 4'b0001;   // stays high until reset
+
+  if (!cfg.credit_return) return;
+  forever begin
+    @(`COMP_DRV_CB);
+    for (int p = 0; p < `UPLI_MAX_REQ_CREDIT_VLD_WIDTH; p++)
+      next_credit_return(req_credit_ret_q[p], vld[p], pool[p], vc[p], num[p]);
+    `COMP_DRV_CB.req_credit_vld       <= vld;
+    `COMP_DRV_CB.req_credit_pool      <= pool;
+    `COMP_DRV_CB.req_credit_port0_vc  <= vc[0];
+    `COMP_DRV_CB.req_credit_port1_vc  <= vc[1];
+    `COMP_DRV_CB.req_credit_port2_vc  <= vc[2];
+    `COMP_DRV_CB.req_credit_port3_vc  <= vc[3];
+    `COMP_DRV_CB.req_credit_port0_num <= num[0];
+    `COMP_DRV_CB.req_credit_port1_num <= num[1];
+    `COMP_DRV_CB.req_credit_port2_num <= num[2];
+    `COMP_DRV_CB.req_credit_port3_num <= num[3];
+    if (vld != 0)
+      `uvm_info("UPLI_CREDIT_RET", $sformatf("%s returns Request credit(s): vld=%b pool=%b port0 num=%0d",
+                driver.get_full_name(), vld, pool, num[0] + 1), UVM_HIGH)
+  end
 endtask: drive_req_credits
 
 // ==================================================================
 task ualink_upli_completer_active_common::drive_orig_data_credits();
-  // [orig-data] drive_orig_data_credits: bring-up version.
-  // Releases cfg.max_number_of_pool_orig_data_credit[0] Pool credits on port 0,
-  // then asserts OrigDataCreditInitDone[0]. No credit return yet.
+  // [orig-data] Releases cfg.max_number_of_pool_orig_data_credit[0] Pool credits on
+  // port 0, then asserts OrigDataCreditInitDone[0].
+  // [credit-ret] Then gives back one OrigData credit per OrigData beat received,
+  // on the same port and as the same Pool/VC credit, up to 4 per port per cycle.
   int remaining;
   int n;
+  bit [`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH-1:0]       vld;
+  bit [`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH-1:0]       pool;
+  bit [`UPLI_MAX_ORIG_DATA_CREDIT_PORT0_VC_WIDTH-1:0]  vc[`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH];
+  bit [`UPLI_MAX_ORIG_DATA_CREDIT_PORT0_NUM_WIDTH-1:0] num[`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH];
 
   wait (is_comp_if_handshake_done == 1);
   @(`COMP_DRV_CB);
@@ -272,6 +314,26 @@ task ualink_upli_completer_active_common::drive_orig_data_credits();
   end
   `COMP_DRV_CB.orig_data_credit_vld       <= 4'b0000;
   `COMP_DRV_CB.orig_data_credit_init_done <= 4'b0001;   // stays high until reset
+
+  if (!cfg.credit_return) return;
+  forever begin
+    @(`COMP_DRV_CB);
+    for (int p = 0; p < `UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH; p++)
+      next_credit_return(orig_data_credit_ret_q[p], vld[p], pool[p], vc[p], num[p]);
+    `COMP_DRV_CB.orig_data_credit_vld       <= vld;
+    `COMP_DRV_CB.orig_data_credit_pool      <= pool;
+    `COMP_DRV_CB.orig_data_credit_port0_vc  <= vc[0];
+    `COMP_DRV_CB.orig_data_credit_port1_vc  <= vc[1];
+    `COMP_DRV_CB.orig_data_credit_port2_vc  <= vc[2];
+    `COMP_DRV_CB.orig_data_credit_port3_vc  <= vc[3];
+    `COMP_DRV_CB.orig_data_credit_port0_num <= num[0];
+    `COMP_DRV_CB.orig_data_credit_port1_num <= num[1];
+    `COMP_DRV_CB.orig_data_credit_port2_num <= num[2];
+    `COMP_DRV_CB.orig_data_credit_port3_num <= num[3];
+    if (vld != 0)
+      `uvm_info("UPLI_CREDIT_RET", $sformatf("%s returns OrigData credit(s): vld=%b pool=%b port0 num=%0d",
+                driver.get_full_name(), vld, pool, num[0] + 1), UVM_HIGH)
+  end
 endtask: drive_orig_data_credits
 
 // ==================================================================
@@ -375,5 +437,23 @@ function void ualink_upli_completer_active_common::make_response(ualink_upli_com
     wr_rsp_q.push_back(r);
   end
 endfunction: make_response
+
+// ==================================================================
+// [credit-ret] track_consumed_credits: every Request and every OrigData beat
+// received used one credit; queue it to be given back on the same port as the
+// same Pool/VC credit.
+task ualink_upli_completer_active_common::track_consumed_credits();
+  forever begin
+    @(`COMP_MON_CB);
+    if (cfg.credit_return) begin
+      if (`COMP_MON_CB.req_valid === 1'b1)
+        req_credit_ret_q[`COMP_MON_CB.req_port_id].push_back(
+          (`COMP_MON_CB.req_pool === 1'b1) ? -1 : int'(`COMP_MON_CB.req_vc));
+      if (`COMP_MON_CB.orig_data_vld === 1'b1)
+        orig_data_credit_ret_q[`COMP_MON_CB.orig_data_port_id].push_back(
+          (`COMP_MON_CB.orig_data_pool === 1'b1) ? -1 : int'(`COMP_MON_CB.orig_data_vc));
+    end
+  end
+endtask: track_consumed_credits
 
 `endif // UALINK_UPLI_COMPLETER_ACTIVE_COMMON_SV

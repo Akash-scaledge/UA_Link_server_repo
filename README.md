@@ -209,6 +209,7 @@ Useful signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` —
 | `upli_wr_test` | `upli_wr_seq` (one 128-byte, 2-beat Write) | handshake; `ReqCmd`=Write; OrigData beat 0 with `ReqVld`; offsets 0,1; `Last`; TL side sees the same data |
 | `upli_rd_wr_test` | `upli_hndshk_seq` + `upli_wr_seq` | one Read and one Write from A's application reach TL-A on link A0 |
 | `upli_p2p_test` | `upli_hndshk_seq` + `upli_wr_seq` | A's Read and Write reach B's application; B's RdRsp (1 beat) and WrRsp come back to A with matching tags and status OKAY |
+| `upli_credit_return_test` | `upli_hndshk_seq` + `upli_wr_seq` | 16 Reads + 16 Writes A → B → A with only 2 Request credits per link (`+NUM_PAIRS=<n>`); passes only if every agent returns its credits |
 
 ---
 
@@ -379,15 +380,14 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Read request, Write request with OrigData beats | Done (`upli_hndshk_test`, `upli_wr_test`, `upli_rd_wr_test`) |
 | Two accelerators (A, B) joined TL-to-TL | Done — TLM pass-through, not flits yet |
 | WrRsp / RdRsp credits, response driving, auto response | Done (`upli_p2p_test`) |
-| Credit return after a beat is received | Not yet — only the initial credits exist |
+| Credit return after a beat is received | Done (`upli_credit_return_test`) — same port, same Pool/VC, up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
 | TL TX flits → TL RX decode between A and B | Not yet — TL RX transactor missing |
 | Parity generation and checking | Not yet |
 | Multi-port (X2_2 / X1_4) | Not yet — config arrays are sized by width, not port count |
 
 Other known issues:
 
-- Without credit return, a test can send at most 4 requests (or four 2-beat writes) and get
-  4 write responses / 8 read-data beats back before something stalls.
+- Credits are returned as soon as a beat is received (no back-pressure model yet). <!-- [credit-ret] -->
 - `ualink_upli_env` connects every originator agent to interface 0 and every completer agent to
   interface 1, so more than one agent of each type is not supported yet.
 - `make regress` lists a test that does not exist and builds wrong log names; use `make run`.
