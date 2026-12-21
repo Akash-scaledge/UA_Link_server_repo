@@ -18,6 +18,11 @@ class ualink_upli_completer_common #(type MONITOR_MP = virtual ualink_upli_compl
   // UALINK transaction
   ualink_upli_completer_transaction xact;
 
+  // [upli-trace] This class runs twice per agent (driver copy and monitor copy).
+  //              Only the monitor copy (mon_ap_en = 1) writes to comp_mon_ap,
+  //              so each beat / credit update is published once.
+  bit mon_ap_en = 0;
+
   /**
    * CONSTRCTUR: Create a new ualink_upli_completer_common class instance.
    *
@@ -157,7 +162,7 @@ task ualink_upli_completer_common::sample_rd_rsp_channel_credit();
       rd_rsp_credit_h.rd_rsp_credit_vld_parity = `COMP_MON_CB.rd_rsp_credit_vld_parity;
       rd_rsp_credit_h.rd_rsp_credit_parity     = `COMP_MON_CB.rd_rsp_credit_parity;
 
-      completer_monitor.comp_mon_ap.write(rd_rsp_credit_h);
+      if (mon_ap_en) completer_monitor.comp_mon_ap.write(rd_rsp_credit_h);   // [upli-trace] monitor copy only
     end
     upli_rd_rsp_channel_credit_init_done = `COMP_MON_CB.rd_rsp_credit_init_done;
   end
@@ -214,7 +219,7 @@ task ualink_upli_completer_common::sample_wr_rsp_channel_credit();
       wr_rsp_credit_h.wr_rsp_credit_vld_parity = `COMP_MON_CB.wr_rsp_credit_vld_parity;
       wr_rsp_credit_h.wr_rsp_credit_parity     = `COMP_MON_CB.wr_rsp_credit_parity;
 
-      completer_monitor.comp_mon_ap.write(wr_rsp_credit_h);
+      if (mon_ap_en) completer_monitor.comp_mon_ap.write(wr_rsp_credit_h);   // [upli-trace] monitor copy only
 
     end
     upli_wr_rsp_channel_credit_init_done = `COMP_MON_CB.wr_rsp_credit_init_done;
@@ -249,7 +254,7 @@ task ualink_upli_completer_common::sample_req_channel();
       req_channel_req_h.req_vc               = `COMP_MON_CB.req_vc;
       req_channel_req_h.req_pool             = `COMP_MON_CB.req_pool;
 
-      completer_monitor.comp_mon_ap.write(req_channel_req_h);  
+      if (mon_ap_en) completer_monitor.comp_mon_ap.write(req_channel_req_h);   // [upli-trace] monitor copy only
     end
   end
 
@@ -277,7 +282,7 @@ task ualink_upli_completer_common::sample_orig_data_channel();
       orig_data_channel_h.orig_data.push_back(`COMP_MON_CB.orig_data);
       orig_data_channel_h.orig_data_byte_en.push_back(`COMP_MON_CB.orig_data_byte_en);
 
-      completer_monitor.comp_mon_ap.write(orig_data_channel_h); 
+      if (mon_ap_en) completer_monitor.comp_mon_ap.write(orig_data_channel_h);   // [upli-trace] monitor copy only
     end
   end
 

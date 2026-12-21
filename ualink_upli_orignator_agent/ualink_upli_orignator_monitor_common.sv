@@ -50,6 +50,7 @@ endclass: ualink_upli_orignator_monitor_common
 // ==================================================================
 function ualink_upli_orignator_monitor_common::new(ualink_upli_config cfg, uvm_report_object reporter);
   super.new(cfg, reporter);
+  mon_ap_en = 1;   // [upli-trace] this copy publishes on orig_mon_ap
 endfunction: new
 
 // ==================================================================
@@ -100,6 +101,7 @@ task ualink_upli_orignator_monitor_common::sample_req_channel_signals();
       req_channel_h.req_vld_parity      = `ORIG_MON_CB.req_vld_parity;
       req_channel_h.req_addr_parity     = `ORIG_MON_CB.req_addr_parity;
       req_channel_h.req_parity          = `ORIG_MON_CB.req_parity;
+      orignator_monitor.orig_mon_ap.write(req_channel_h);   // [upli-trace] Requests were never published
     end
   end
 endtask: sample_req_channel_signals

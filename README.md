@@ -173,6 +173,8 @@ or `cd` into that `sim` folder and use plain `make <target>`.
 | `VERBOSITY` | `UVM_LOW` | `UVM_LOW` / `UVM_MEDIUM` / `UVM_HIGH` |
 | `TIMEOUT` | `20000` | `+UVM_TIMEOUT`, in ns |
 | `ITERATIONS` | `1` | number of runs, each with a random seed |
+| `TRACE` | unset | `1`: transaction log (`+UPLI_TRACE`); `2`: also data / byte enables (`+UPLI_TRACE_VERBOSE`) |
+| `SIM_ARGS` | unset | extra plusargs for `simv`, e.g. `SIM_ARGS=+NUM_PAIRS=4` |
 
 Examples:
 
@@ -184,6 +186,34 @@ make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=upli_wr_test ITER
 
 Recompile (`clean comp`) after changing any `.sv` file. Waveform defines are compile-time, so
 `fsdb` / `vpd` / `vcd` always recompile.
+
+### Transaction log <!-- [upli-trace] -->
+
+`make run UVM_TEST=<test> TRACE=1` (or `+UPLI_TRACE` on `simv`) writes two files in `sim/`:
+
+| File | Links | Traffic |
+|---|---|---|
+| `upli_A2B.log` | A0 (A app → TL-A), B1 (TL-B → B app) | A's requests, and B's responses to them |
+| `upli_B2A.log` | B0 (B app → TL-B), A1 (TL-A → A app) | B's requests, and A's responses to them |
+
+One line per Request, OrigData beat, WrRsp, RdRsp beat and credit update, fixed-width columns:
+`TIME LINK CHAN P VC TAG CMD/STATUS ADDR SIZE BEAT INFO`. Responses are paired with their
+request by tag (`lat=`, `req@`); `crd=` is the sender's credit balance after the beat.
+Problems are flagged with `!`, e.g. `!NO_CREDIT`, `!DUP_TAG`, `!NO_REQUEST`, `!LAST_EARLY`.
+Each link ends with a summary: requests per command, beats, read / write latency
+(min / avg / max), tags still outstanding, credits left. `TRACE=2` (`+UPLI_TRACE_VERBOSE`)
+adds each beat's data and byte enables. Useful commands:
+
+```bash
+grep ' A0 ' upli_A2B.log                # one link
+grep -v CRD: upli_A2B.log               # traffic only, no credit lines
+grep ' 01a ' upli_*.log                 # follow tag 0x01a through every hop
+grep '!' upli_*.log                     # every flagged problem
+```
+
+The loggers (`ualink_upli_env/ualink_upli_txn_logger.sv`) are passive `uvm_subscriber`s on
+each link's originator monitor (`orig_mon_ap`), built by `ualink_upli_basic_env` only when
+`+UPLI_TRACE` is given.
 
 ### Viewing waveforms
 
@@ -381,6 +411,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Two accelerators (A, B) joined TL-to-TL | Done — TLM pass-through, not flits yet |
 | WrRsp / RdRsp credits, response driving, auto response | Done (`upli_p2p_test`) |
 | Credit return after a beat is received | Done (`upli_credit_return_test`) — same port, same Pool/VC, up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
+| Transaction log (`TRACE=1`) | Done — `upli_A2B.log` / `upli_B2A.log`, request/response pairing, credits, summary |
 | TL TX flits → TL RX decode between A and B | Not yet — TL RX transactor missing |
 | Parity generation and checking | Not yet |
 | Multi-port (X2_2 / X1_4) | Not yet — config arrays are sized by width, not port count |

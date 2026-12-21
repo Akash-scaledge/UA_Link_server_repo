@@ -48,6 +48,7 @@ endclass: ualink_upli_completer_monitor_common
 // ==================================================================
 function ualink_upli_completer_monitor_common::new(ualink_upli_config cfg, uvm_report_object reporter);
   super.new(cfg, reporter);
+  mon_ap_en = 1;   // [upli-trace] this copy publishes on comp_mon_ap
 endfunction: new
 
 // ==================================================================
