@@ -2,84 +2,85 @@
 `define UALINK_UPLI_TXN_LOGGER_SV
 
 // ----------------------------------------------------------------------------
-// ualink_upli_txn_logger : [upli-trace] UPLI transaction log for one link
+// [upli-trace] UPLI transaction log
 //
-//   Passive. Connect it to an originator agent's orig_monitor.orig_mon_ap;
-//   that monitor sees all eight channels of the link (Req, OrigData, WrRsp,
-//   RdRsp and the four credit channels). One line per beat / credit update,
-//   fixed-width columns, written to file_name (several loggers can share one
-//   file). Responses are paired with their request by tag and show latency.
-//   A summary per link is written at the end of the test.
-//
-//   Enable in the env with +UPLI_TRACE; +UPLI_TRACE_VERBOSE adds the data and
-//   byte enables of every beat.
-//
-//   Columns:
-//     TIME    simulation time of the clock edge the beat was sampled on
-//     LINK    link name (legend at the top of the file)
-//     CHAN    REQ / ODATA / WRRSP / RDRSP, or CRD:<channel> for a credit update
-//     P       port
-//     VC      pool or vc<n>
-//     TAG     ReqTag / WrRspTag / RdRspTag (OrigData: tag of its Write)
-//     CMD     command (requests), status (responses)
-//     ADDR    request address
-//     SIZE    request bytes ((ReqLen+1)*4)
-//     BEAT    beat / beats
-//     INFO    credit balance after the beat (crd=), latency (lat=), flags
+//   ualink_upli_txn_logger is a passive subscriber for ONE link. Connect it to
+//   the link's originator monitor (orig_monitor.orig_mon_ap): that monitor sees
+//   all eight channels of the link. It writes one entry per transaction:
+//     Request (+ all its OrigData beats), WrRsp, RdRsp (all beats), and one
+//     line per credit update. Responses are paired with their request by tag.
+//   Several loggers can share one file. A summary is written at the end.
+//   The file starts with a HOW TO READ block.
 // ----------------------------------------------------------------------------
+
+// one Request (with its write data) or one RdRsp (with its beats)
+class ualink_upli_trace_rec;
+  realtime start_t, end_t;
+  int      tag;
+  string   cmd;                                    // command name of the request
+  bit [`UPLI_MAX_REQ_ADDR_WIDTH-1:0] addr;
+  int      bytes;
+  int      beats;                                  // beats expected
+  int      port, vc;
+  bit      pool;
+  bit      is_rd;                                  // answered with RdRsp
+  bit      has_data;
+  int      status;
+  bit [`UPLI_MAX_ORIG_DATA_WIDTH-1:0]     data[$];
+  bit [(`UPLI_MAX_ORIG_DATA_WIDTH/8)-1:0] be[$];
+  bit      has_be;
+  string   notes[$];
+endclass
+
 class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_transaction);
 
   `uvm_component_utils(ualink_upli_txn_logger)
 
   // ---- set by the env before build_phase ----------------------------------
-  string link_name = "--";              // short name, e.g. "A0"
-  string link_desc = "";                // e.g. "A app orig -> TL-A comp"
+  string link_name = "--";              // e.g. "A0"
+  string orig_name = "Orig";            // who drives Req / OrigData on this link
+  string comp_name = "Comp";            // who drives WrRsp / RdRsp on this link
   string file_name = "upli_trace.log";
-
-  bit    verbose;
 
   // ---- files shared between loggers -----------------------------------------
   static protected int fds[string];
   static protected int users[string];
+  static protected bit hdr_done[string];
   protected int fd;
 
-  // ---- request / response pairing (by tag) -----------------------------------
-  protected realtime req_time [int];
-  protected string   req_cmd_s[int];
-  protected bit      req_is_rd[int];
-  protected int      rd_beats_seen[int];
-
-  // ---- OrigData ownership: writes whose data beats are still expected --------
-  protected int      wr_tag_q[$];
-  protected int      wr_left_q[$];
-  protected int      wr_total_q[$];
-  protected ualink_upli_orignator_transaction held_q[$];   // beats seen before their Req (same cycle)
+  // ---- pairing ---------------------------------------------------------------
+  protected ualink_upli_trace_rec reqs[int];        // outstanding requests by tag
+  protected ualink_upli_trace_rec wr_q[$];          // writes still collecting data
+  protected ualink_upli_trace_rec rd_rsp[int];      // read responses collecting beats
+  protected ualink_upli_orignator_transaction held_q[$];  // data beats seen before their Req
 
   // ---- credits: balance at the sender, key "<chan> p<port> <pool|vcN>" ------
-  protected int      bal[string];
+  protected int bal[string];
+  protected int crd_init[string];
 
   // ---- statistics ------------------------------------------------------------
   protected int      n_cmd[string];
-  protected int      n_odata, n_wrrsp, n_rdrsp, n_rdrsp_beats, n_crd_upd, n_unmatched, n_neg_crd;
+  protected int      n_odata, n_wrrsp, n_rdrsp, n_rdrsp_beats, n_crd_upd, n_errors;
   protected realtime rd_lat_min, rd_lat_max, rd_lat_sum;  protected int rd_lat_n;
   protected realtime wr_lat_min, wr_lat_max, wr_lat_sum;  protected int wr_lat_n;
+
+  // column layout (prefix of every entry; Data starts after it)
+  localparam string FMT = "%-4s %15s %15s %-11s %-11s %-4s %-17s %-15s %5s %5s %1s %-4s %-13s %11s  ";
 
   function new(string name = "ualink_upli_txn_logger", uvm_component parent = null);
     super.new(name, parent);
   endfunction
 
-  // --------------------------------------------------------------------------
+  // ==========================================================================
+  // phases
+  // ==========================================================================
   virtual function void build_phase(uvm_phase phase);
     super.build_phase(phase);
-    verbose = $test$plusargs("UPLI_TRACE_VERBOSE");
     if (!fds.exists(file_name)) begin
       fds[file_name]   = $fopen(file_name, "w");
       users[file_name] = 0;
-      if (fds[file_name] == 0)
-        `uvm_error("UPLI_TRACE", $sformatf("cannot open %s", file_name))
-      else begin
-        how_to_read(fds[file_name]);
-      end
+      if (fds[file_name] == 0) `uvm_error("UPLI_TRACE", $sformatf("cannot open %s", file_name))
+      else                     how_to_read(fds[file_name]);
     end
     users[file_name]++;
     fd = fds[file_name];
@@ -88,73 +89,105 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
   virtual function void start_of_simulation_phase(uvm_phase phase);
     super.start_of_simulation_phase(phase);
     if (fd == 0) return;
-    $fdisplay(fd, "#   link %-3s : %s  (%s)", link_name, link_desc, get_full_name());
-    `uvm_info("UPLI_TRACE", $sformatf("link %s (%s) -> %s", link_name, link_desc, file_name), UVM_LOW)
+    $fdisplay(fd, "#   %-3s  %-5s (originator) -> %-5s (completer)   %s", link_name, orig_name, comp_name,
+              get_full_name());
+    `uvm_info("UPLI_TRACE", $sformatf("link %s (%s -> %s) logged to %s", link_name, orig_name, comp_name, file_name), UVM_LOW)
   endfunction
 
-  // HOW TO READ block at the top of every log file
+  virtual function void report_phase(uvm_phase phase);
+    super.report_phase(phase);
+    flush_incomplete();
+    summary();
+  endfunction
+
+  virtual function void final_phase(uvm_phase phase);
+    super.final_phase(phase);
+    if (fd == 0) return;
+    users[file_name]--;
+    if (users[file_name] == 0) begin
+      $fclose(fd);
+      fds.delete(file_name);
+    end
+    fd = 0;
+  endfunction
+
+  // ==========================================================================
+  // HOW TO READ block and column header
+  // ==========================================================================
   protected function void how_to_read(int f);
-    $fdisplay(f, "# ==============================================================================");
+    $fdisplay(f, "##################################################################################################");
     $fdisplay(f, "# UALink UPLI transaction log : %s", file_name);
-    $fdisplay(f, "# ==============================================================================");
+    $fdisplay(f, "##################################################################################################");
     $fdisplay(f, "# HOW TO READ THIS LOG");
-    $fdisplay(f, "#   upli_A2B.log = requests made by accelerator A (links A0, B1) and B's responses.");
-    $fdisplay(f, "#   upli_B2A.log = requests made by accelerator B (links B0, A1) and A's responses.");
-    $fdisplay(f, "#   A request is logged once per hop: e.g. A's Read appears on A0 (A app -> TL-A)");
-    $fdisplay(f, "#   and again on B1 (TL-B -> B app) with the same TAG; its RdRsp comes back on B1");
-    $fdisplay(f, "#   first, then on A0. One line = one beat or one credit update, in time order.");
+    $fdisplay(f, "#   upli_A2B.log : requests made by accelerator A (links A0, B1) and B's responses to them");
+    $fdisplay(f, "#   upli_B2A.log : requests made by accelerator B (links B0, A1) and A's responses to them");
+    $fdisplay(f, "#   A request is logged once per link it crosses, with the same Tag: A's Read shows on A0");
+    $fdisplay(f, "#   (AppA->TL-A), then on B1 (TL-B->AppB); its RdRsp shows on B1 first, then on A0.");
+    $fdisplay(f, "#   One entry = one transaction. It is printed when it is complete (End time), so entries");
+    $fdisplay(f, "#   are in End-time order. A blank line follows every entry that has data or a problem.");
     $fdisplay(f, "#");
-    $fdisplay(f, "#   TIME   time of the clock edge the beat was sampled on");
-    $fdisplay(f, "#   LINK   link the beat was seen on (see the link list below)");
-    $fdisplay(f, "#   CHAN   REQ    request          (originator -> completer)");
-    $fdisplay(f, "#          ODATA  write data beat  (originator -> completer)");
-    $fdisplay(f, "#          WRRSP  write response   (completer -> originator)");
-    $fdisplay(f, "#          RDRSP  read data beat   (completer -> originator)");
-    $fdisplay(f, "#          CRD:x  credits for channel x given to its sender (+n = credits added)");
-    $fdisplay(f, "#   P      port            VC  pool or vc<n>");
-    $fdisplay(f, "#   TAG    request tag (hex). ODATA shows the tag of the write it belongs to.");
-    $fdisplay(f, "#   CMD/STATUS  command name on REQ, response status on WRRSP / RDRSP");
-    $fdisplay(f, "#   ADDR   request address (hex)   SIZE  request bytes = (ReqLen+1)*4");
-    $fdisplay(f, "#   BEAT   REQ: data beats that follow; ODATA / RDRSP: offset/total beats");
-    $fdisplay(f, "#   INFO   crd=n        sender's credits left for this channel/port/VC after the beat");
-    $fdisplay(f, "#          last         last beat of the burst");
-    $fdisplay(f, "#          lat=t req@t  response latency, and when the request was sent");
-    $fdisplay(f, "#          src= dst=    source / destination accelerator IDs");
-    $fdisplay(f, "#   Flags (start with !, find them all with: grep '!' upli_*.log)");
-    $fdisplay(f, "#          !NO_CREDIT   beat sent with no credit left      !DUP_TAG   tag reused while outstanding");
-    $fdisplay(f, "#          !NO_REQUEST  response with no matching request  !BEATS     wrong number of read beats");
-    $fdisplay(f, "#          !LAST_EARLY / !NO_LAST  write data Last wrong   !DATA_ERROR  data error bit set");
-    $fdisplay(f, "#          !WRRSP_FOR_READ / !RDRSP_FOR_WRITE  wrong response type for the request");
-    $fdisplay(f, "#   +UPLI_TRACE_VERBOSE (make TRACE=2) adds a data= be= line under every data beat.");
-    $fdisplay(f, "#   Each link ends with a Summary: counts, latency min/avg/max, outstanding tags,");
-    $fdisplay(f, "#   credits left. Outstanding tags at the end = requests that never got a response.");
-    $fdisplay(f, "#   Handy: grep ' A0 ' (one link)   grep -v CRD: (no credit lines)   grep ' 01a ' (one tag)");
+    $fdisplay(f, "#   Link      link the transaction was seen on (list below)");
+    $fdisplay(f, "#   Start/End time in ns of the first and the last beat");
+    $fdisplay(f, "#   Dir       sender->receiver, e.g. AppA->TL-A");
+    $fdisplay(f, "#   Type      Request    : Request + all its OrigData (write data) beats");
+    $fdisplay(f, "#             WrRsp      : write response");
+    $fdisplay(f, "#             RdRsp      : read response, all data beats");
+    $fdisplay(f, "#             CreditInit : initial credits (sent before *CreditInitDone)");
+    $fdisplay(f, "#             CreditRet  : credits given back after the receiver took a beat");
+    $fdisplay(f, "#   Tag       request tag, hex (responses carry the tag of their request)");
+    $fdisplay(f, "#   Cmd/Status  Request: command.  WrRsp/RdRsp: status, and the request's command in ().");
+    $fdisplay(f, "#               Credit lines: channel and how many credits were given, e.g. Req +1");
+    $fdisplay(f, "#   Address   request address, hex (responses repeat their request's address)");
+    $fdisplay(f, "#   Bytes     request size in bytes = (ReqLen+1)*4");
+    $fdisplay(f, "#   Beats     data beats (64 B each)");
+    $fdisplay(f, "#   P         UPLI port (always 0 today: single port, X4_1)");
+    $fdisplay(f, "#   VC        credit type used: pool = shared pool credit, vc<n> = virtual channel n");
+    $fdisplay(f, "#   CrdLeft   credits the SENDER has left after this transaction, per channel:");
+    $fdisplay(f, "#             Req = request, Dat = write data (OrigData), WrRsp, RdRsp. On credit lines it");
+    $fdisplay(f, "#             is the balance after the credits were added. A 0 that stays 0 = stalled.");
+    $fdisplay(f, "#   Lat(ns)   responses: time from the request's Start to the response's End, on this link");
+    $fdisplay(f, "#   Data      hex, 4 dwords per row, DW0 (lowest address) first. (D0) = beat 0. A 64-byte");
+    $fdisplay(f, "#             beat takes 4 rows. Write data rows end with be=<byte enables of that row>.");
+    $fdisplay(f, "#   ** ...    a problem with the entry above it. Find them all: grep -F '**' upli_*.log");
+    $fdisplay(f, "#             NO CREDIT, DUPLICATE TAG, NO MATCHING REQUEST, WRONG RESPONSE TYPE, BEAT COUNT,");
+    $fdisplay(f, "#             BEAT ORDER, LAST EARLY, LAST MISSING, DATA ERROR, STATUS, INCOMPLETE");
+    $fdisplay(f, "#   Summary   at the end of the file, one per link: counts, latency, credits, outstanding tags.");
+    $fdisplay(f, "#   Handy     grep '^A0 ' (one link)   grep -v Credit (no credit lines)   grep ' 01a ' (one tag)");
     $fdisplay(f, "#");
     $fdisplay(f, "# LINKS IN THIS FILE");
   endfunction
 
-  // column header: once per file, under the link legend, before the first line
-  static protected bit hdr_done[string];
   protected function void header();
+    string h;
     if (hdr_done.exists(file_name)) return;
     hdr_done[file_name] = 1;
-    $fdisplay(fd, "#");
-    $fdisplay(fd, "#%13s  %-4s %-11s %1s %-5s %-4s %-14s %-15s %5s %-5s  %s",
-              "TIME", "LINK", "CHAN", "P", "VC", "TAG", "CMD/STATUS", "ADDR", "SIZE", "BEAT", "INFO");
-    $fdisplay(fd, "#----------------------------------------------------------------------------------------------------------------");
+    h = $sformatf(FMT, "Link", "Start(ns)", "End(ns)", "Dir", "Type", "Tag", "Cmd/Status", "Address",
+                  "Bytes", "Beats", "P", "VC", "CrdLeft", "Lat(ns)");
+    $fdisplay(fd, "");
+    $fdisplay(fd, "%sData (hex)", h);
+    $fdisplay(fd, "%s", dashes(h.len() + 50));
   endfunction
 
-  // --------------------------------------------------------------------------
-  // one log line
-  protected function void put(string chan, int port, string vcp, string tag, string cmd,
-                              string addr, string size, string beat, string info);
-    if (fd == 0) return;
-    header();
-    $fdisplay(fd, "%14t  %-4s %-11s %1d %-5s %-4s %-14s %-15s %5s %-5s  %s",
-              $realtime, link_name, chan, port, vcp, tag, cmd, addr, size, beat, info);
+  // ==========================================================================
+  // helpers
+  // ==========================================================================
+  protected function string dashes(int n);
+    string s = "";
+    repeat (n) s = {s, "-"};
+    return s;
   endfunction
 
-  protected function string vcp_s(bit pool, int vc);
+  protected function string spaces(int n);
+    string s = "";
+    repeat (n) s = {s, " "};
+    return s;
+  endfunction
+
+  protected function string ns(realtime t);
+    return $sformatf("%.3f", t / 1ns);
+  endfunction
+
+  protected function string vcp(bit pool, int vc);
     return pool ? "pool" : $sformatf("vc%0d", vc);
   endfunction
 
@@ -166,19 +199,22 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
   endfunction
 
   protected function string status_s(int s);
-    return (s == 0) ? "OKAY" : $sformatf("STATUS_0x%0h", s);
+    return (s == 0) ? "OKAY" : $sformatf("ERR_0x%0h", s);
   endfunction
 
-  // consume one credit; returns the "crd=" text
-  protected function string consume(string chan, int port, bit pool, int vc);
-    string k = $sformatf("%s p%0d %s", chan, port, vcp_s(pool, vc));
+  protected function string key(string chan, int port, bit pool, int vc);
+    return $sformatf("%s p%0d %s", chan, port, vcp(pool, vc));
+  endfunction
+
+  protected function int get_bal(string k);
+    return bal.exists(k) ? bal[k] : 0;
+  endfunction
+
+  // use one credit of the sender; returns 0 if it had none
+  protected function bit consume(string k);
     if (!bal.exists(k)) bal[k] = 0;
     bal[k]--;
-    if (bal[k] < 0) begin
-      n_neg_crd++;
-      return $sformatf("crd=%0d !NO_CREDIT", bal[k]);
-    end
-    return $sformatf("crd=%0d", bal[k]);
+    return bal[k] >= 0;
   endfunction
 
   protected function void latency(bit is_rd, realtime l);
@@ -193,246 +229,338 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     end
   endfunction
 
-  protected function string data_s(bit [`UPLI_MAX_ORIG_DATA_WIDTH-1:0] d);
-    return $sformatf("%0h", d);
+  protected function string tag_s(int t);
+    return $sformatf("%03h", t);
   endfunction
 
-  // --------------------------------------------------------------------------
-  // analysis write: one item can carry one channel
+  // one data row: 4 dwords of beat b, row r (bytes 16r .. 16r+15)
+  protected function string data_row(ualink_upli_trace_rec r, int b, int row);
+    string s = (row == 0) ? $sformatf("(D%0d) ", b) : "     ";
+    for (int i = 0; i < 4; i++)
+      s = {s, $sformatf("%08h ", r.data[b][32*(4*row+i) +: 32])};
+    if (r.has_be && b < r.be.size())
+      s = {s, $sformatf(" be=%04h", r.be[b][16*row +: 16])};
+    return s;
+  endfunction
+
+  // print one entry: main line, data rows, problem notes
+  protected function void entry(string typ, string dir, realtime t0, realtime t1, string tag,
+                                string cmd, string addr, string bytes, string beats, string port,
+                                string vc, string crd, string lat, ualink_upli_trace_rec dr,
+                                string notes[$]);
+    string pre;
+    int    rows, per;
+    if (fd == 0) return;
+    header();
+    pre  = $sformatf(FMT, link_name, ns(t0), ns(t1), dir, typ, tag, cmd, addr, bytes, beats, port,
+                     vc, crd, lat);
+    per  = `UPLI_MAX_ORIG_DATA_WIDTH / 128;      // rows of 4 dwords per beat
+    rows = (dr == null) ? 0 : dr.data.size() * per;
+    if (rows == 0) $fdisplay(fd, "%s", pre);
+    for (int i = 0; i < rows; i++)
+      $fdisplay(fd, "%s%s", (i == 0) ? pre : spaces(pre.len()), data_row(dr, i / per, i % per));
+    foreach (notes[i]) begin
+      $fdisplay(fd, "%s** %s", spaces(5), notes[i]);
+      n_errors++;
+    end
+    if (rows > 0 || notes.size() > 0) $fdisplay(fd, "");
+  endfunction
+
+  // ==========================================================================
+  // analysis write: each item carries one channel
+  // ==========================================================================
   virtual function void write(ualink_upli_orignator_transaction t);
     int num[4];
     int vc[4];
 
-    if (t.req_vld) log_req(t);
-    if (t.orig_data_vld) log_odata(t);
-    if (t.wr_rsp_vld) log_wrrsp(t);
-    if (t.rd_rsp_vld) log_rdrsp(t);
+    if (t.req_vld)       on_req(t);
+    if (t.orig_data_vld) on_odata(t);
+    if (t.wr_rsp_vld)    on_wrrsp(t);
+    if (t.rd_rsp_vld)    on_rdrsp(t);
 
     if (t.req_credit_vld != 0) begin
       num[0] = t.req_credit_port0_num; num[1] = t.req_credit_port1_num;
       num[2] = t.req_credit_port2_num; num[3] = t.req_credit_port3_num;
       vc[0]  = t.req_credit_port0_vc;  vc[1]  = t.req_credit_port1_vc;
       vc[2]  = t.req_credit_port2_vc;  vc[3]  = t.req_credit_port3_vc;
-      log_credit("REQ", t.req_credit_vld, t.req_credit_pool, num, vc);
+      on_credit("Req", 0, t.req_credit_vld, t.req_credit_pool, t.req_credit_init_done, num, vc);
     end
     if (t.orig_data_credit_vld != 0) begin
       num[0] = t.orig_data_credit_port0_num; num[1] = t.orig_data_credit_port1_num;
       num[2] = t.orig_data_credit_port2_num; num[3] = t.orig_data_credit_port3_num;
       vc[0]  = t.orig_data_credit_port0_vc;  vc[1]  = t.orig_data_credit_port1_vc;
       vc[2]  = t.orig_data_credit_port2_vc;  vc[3]  = t.orig_data_credit_port3_vc;
-      log_credit("ODATA", t.orig_data_credit_vld, t.orig_data_credit_pool, num, vc);
+      on_credit("Dat", 0, t.orig_data_credit_vld, t.orig_data_credit_pool, t.orig_data_credit_init_done, num, vc);
     end
     if (t.wr_rsp_credit_vld != 0) begin
       num[0] = t.wr_rsp_credit_port0_num; num[1] = t.wr_rsp_credit_port1_num;
       num[2] = t.wr_rsp_credit_port2_num; num[3] = t.wr_rsp_credit_port3_num;
       vc[0]  = t.wr_rsp_credit_port0_vc;  vc[1]  = t.wr_rsp_credit_port1_vc;
       vc[2]  = t.wr_rsp_credit_port2_vc;  vc[3]  = t.wr_rsp_credit_port3_vc;
-      log_credit("WRRSP", t.wr_rsp_credit_vld, t.wr_rsp_credit_pool, num, vc);
+      on_credit("WrRsp", 1, t.wr_rsp_credit_vld, t.wr_rsp_credit_pool, t.wr_rsp_credit_init_done, num, vc);
     end
     if (t.rd_rsp_credit_vld != 0) begin
       num[0] = t.rd_rsp_credit_port0_num; num[1] = t.rd_rsp_credit_port1_num;
       num[2] = t.rd_rsp_credit_port2_num; num[3] = t.rd_rsp_credit_port3_num;
       vc[0]  = t.rd_rsp_credit_port0_vc;  vc[1]  = t.rd_rsp_credit_port1_vc;
       vc[2]  = t.rd_rsp_credit_port2_vc;  vc[3]  = t.rd_rsp_credit_port3_vc;
-      log_credit("RDRSP", t.rd_rsp_credit_vld, t.rd_rsp_credit_pool, num, vc);
+      on_credit("RdRsp", 1, t.rd_rsp_credit_vld, t.rd_rsp_credit_pool, t.rd_rsp_credit_init_done, num, vc);
     end
   endfunction
 
-  // --------------------------------------------------------------------------
-  protected function void log_req(ualink_upli_orignator_transaction t);
-    int    tag   = t.req_tag;
-    bit    has_d = t.req_cmd[5];
-    string c     = cmd_s(t.req_cmd);
-    string info  = consume("REQ", t.req_port_id, t.req_pool, t.req_vc);
-    int    beats = t.req_num_beats + 1;
+  // ==========================================================================
+  // Request
+  // ==========================================================================
+  protected function void on_req(ualink_upli_orignator_transaction t);
+    ualink_upli_trace_rec r = new();
+    r.start_t  = $realtime;
+    r.end_t    = $realtime;
+    r.tag      = t.req_tag;
+    r.cmd      = cmd_s(t.req_cmd);
+    r.addr     = t.req_addr;
+    r.bytes    = (t.req_len + 1) * 4;
+    r.has_data = t.req_cmd[5];
+    r.beats    = r.has_data ? t.req_num_beats + 1 : 0;
+    r.port     = t.req_port_id;
+    r.pool     = t.req_pool;
+    r.vc       = t.req_vc;
+    r.has_be   = 1;
+    r.is_rd    = t.is_read_cmd() || (t.req_cmd == UPLI_CMD_ATOMIC_RETURN);   // answered with RdRsp
 
-    if (req_time.exists(tag)) begin
-      info = {info, $sformatf(" !DUP_TAG (outstanding %s since %0t)", req_cmd_s[tag], req_time[tag])};
-    end
-    info = {info, $sformatf(" src=%0h dst=%0h", t.req_src_phys_acc_id, t.req_dst_phys_acc_id)};
-    if (t.req_asi != 0) info = {info, $sformatf(" asi=%0h", t.req_asi)};
+    if (!consume(key("Req", r.port, r.pool, r.vc)))
+      r.notes.push_back("NO CREDIT: Request sent with no Request credit left");
+    if (reqs.exists(r.tag))
+      r.notes.push_back($sformatf("DUPLICATE TAG: tag %03h still outstanding (%s sent at %s ns)",
+                                  r.tag, reqs[r.tag].cmd, ns(reqs[r.tag].start_t)));
+    reqs[r.tag] = r;
+    n_cmd[r.cmd]++;
 
-    put("REQ", t.req_port_id, vcp_s(t.req_pool, t.req_vc), $sformatf("%03h", tag), c,
-        $sformatf("%015h", t.req_addr), $sformatf("%0d", (t.req_len + 1) * 4),
-        has_d ? $sformatf("%0d", beats) : "-", info);
-
-    req_time[tag]      = $realtime;
-    req_cmd_s[tag]     = c;
-    // Read and AtomicR are answered with RdRsp, everything else with WrRsp
-    req_is_rd[tag]     = t.is_read_cmd() || (t.req_cmd == UPLI_CMD_ATOMIC_RETURN);
-    rd_beats_seen[tag] = 0;
-    n_cmd[c]++;
-
-    if (has_d) begin
-      wr_tag_q.push_back(tag);
-      wr_left_q.push_back(beats);
-      wr_total_q.push_back(beats);
-      // beats sampled in this same cycle before the Req arrived
-      while (held_q.size() > 0) log_odata(held_q.pop_front());
-    end
+    if (r.has_data) begin
+      wr_q.push_back(r);
+      while (held_q.size() > 0) on_odata(held_q.pop_front());   // beats sampled before the Req this cycle
+    end else
+      print_req(r);
   endfunction
 
-  // --------------------------------------------------------------------------
-  protected function void log_odata(ualink_upli_orignator_transaction t);
-    string tag_s, beat_s, info;
+  protected function void print_req(ualink_upli_trace_rec r);
+    string c = $sformatf("Req:%0d", get_bal(key("Req", r.port, r.pool, r.vc)));
+    if (r.has_data) c = {c, $sformatf(" Dat:%0d", get_bal(key("Dat", r.port, r.pool, r.vc)))};
+    entry("Request", {orig_name, "->", comp_name}, r.start_t, r.end_t, tag_s(r.tag), r.cmd,
+          $sformatf("%015h", r.addr), $sformatf("%0d", r.bytes),
+          r.has_data ? $sformatf("%0d", r.data.size()) : "-", $sformatf("%0d", r.port),
+          vcp(r.pool, r.vc), c, "", r, r.notes);
+  endfunction
 
-    if (wr_tag_q.size() == 0) begin
-      held_q.push_back(t);    // its Req is in this cycle too, logged next
+  // ==========================================================================
+  // OrigData beat: belongs to the oldest write still collecting data
+  // ==========================================================================
+  protected function void on_odata(ualink_upli_orignator_transaction t);
+    ualink_upli_trace_rec r;
+    int b;
+    if (wr_q.size() == 0) begin
+      held_q.push_back(t);
       return;
     end
-    tag_s  = $sformatf("%03h", wr_tag_q[0]);
-    beat_s = $sformatf("%0d/%0d", t.orig_data_offset, wr_total_q[0]);
-    info   = consume("ODATA", t.orig_data_port_id, t.orig_data_pool, t.orig_data_vc);
-    if (t.orig_data_last)  info = {info, " last"};
-    if (t.orig_data_error) info = {info, " !DATA_ERROR"};
-    wr_left_q[0]--;
-    if (t.orig_data_last && wr_left_q[0] != 0)
-      info = {info, $sformatf(" !LAST_EARLY (%0d beats missing)", wr_left_q[0])};
-    if (!t.orig_data_last && wr_left_q[0] == 0)
-      info = {info, " !NO_LAST"};
-    if (t.orig_data_last || wr_left_q[0] <= 0) begin
-      void'(wr_tag_q.pop_front());
-      void'(wr_left_q.pop_front());
-      void'(wr_total_q.pop_front());
-    end
+    r = wr_q[0];
     n_odata++;
-
-    put("ODATA", t.orig_data_port_id, vcp_s(t.orig_data_pool, t.orig_data_vc), tag_s, "", "", "",
-        beat_s, info);
-    if (verbose && t.orig_data.size() > 0 && fd != 0)
-      $fdisplay(fd, "%16s  data=%s be=%0h", "", data_s(t.orig_data[0]),
-                (t.orig_data_byte_en.size() > 0) ? t.orig_data_byte_en[0] : '0);
+    r.end_t = $realtime;
+    r.data.push_back(t.orig_data.size() > 0 ? t.orig_data[0] : '0);
+    r.be.push_back(t.orig_data_byte_en.size() > 0 ? t.orig_data_byte_en[0] : '0);
+    b = r.data.size() - 1;
+    if (!consume(key("Dat", t.orig_data_port_id, t.orig_data_pool, t.orig_data_vc)))
+      r.notes.push_back($sformatf("NO CREDIT: data beat %0d sent with no OrigData credit left", b));
+    if (t.orig_data_offset != b)
+      r.notes.push_back($sformatf("BEAT ORDER: beat %0d has OrigDataOffset %0d", b, t.orig_data_offset));
+    if (t.orig_data_error)
+      r.notes.push_back($sformatf("DATA ERROR: OrigDataError set on beat %0d", b));
+    if (t.orig_data_last && r.data.size() < r.beats)
+      r.notes.push_back($sformatf("LAST EARLY: Last on beat %0d, ReqNumBeats says %0d beats", b, r.beats));
+    if (!t.orig_data_last && r.data.size() >= r.beats)
+      r.notes.push_back($sformatf("LAST MISSING: beat %0d of %0d has no OrigDataLast", b, r.beats));
+    if (t.orig_data_last || r.data.size() >= r.beats) begin
+      void'(wr_q.pop_front());
+      print_req(r);
+    end
   endfunction
 
-  // --------------------------------------------------------------------------
-  protected function void log_wrrsp(ualink_upli_orignator_transaction t);
-    int    tag  = t.wr_rsp_tag;
-    string info = consume("WRRSP", t.wr_rsp_port_id, t.wr_rsp_pool, t.wr_rsp_vc);
-    string c    = "";
-
+  // ==========================================================================
+  // WrRsp
+  // ==========================================================================
+  protected function void on_wrrsp(ualink_upli_orignator_transaction t);
+    ualink_upli_trace_rec r;
+    string notes[$];
+    string c = "", a = "", b = "", lat = "";
+    int    tag = t.wr_rsp_tag;
     n_wrrsp++;
-    if (req_time.exists(tag)) begin
-      realtime l = $realtime - req_time[tag];
-      c = req_cmd_s[tag];
-      if (req_is_rd[tag]) info = {info, " !WRRSP_FOR_READ"};
-      info = {info, $sformatf(" lat=%0t req@%0t (%s)", l, req_time[tag], c)};
-      latency(0, l);
-      clear_tag(tag);
-    end else begin
-      n_unmatched++;
-      info = {info, " !NO_REQUEST"};
-    end
-    put("WRRSP", t.wr_rsp_port_id, vcp_s(t.wr_rsp_pool, t.wr_rsp_vc), $sformatf("%03h", tag),
-        status_s(t.wr_rsp_status), "", "", "1", info);
+    if (!consume(key("WrRsp", t.wr_rsp_port_id, t.wr_rsp_pool, t.wr_rsp_vc)))
+      notes.push_back("NO CREDIT: WrRsp sent with no WrRsp credit left");
+    if (t.wr_rsp_status != 0) notes.push_back($sformatf("STATUS: WrRspStatus = 0x%0h", t.wr_rsp_status));
+    if (reqs.exists(tag)) begin
+      r   = reqs[tag];
+      c   = $sformatf(" (%s)", r.cmd);
+      a   = $sformatf("%015h", r.addr);
+      b   = $sformatf("%0d", r.bytes);
+      lat = ns($realtime - r.start_t);
+      if (r.is_rd) notes.push_back($sformatf("WRONG RESPONSE TYPE: WrRsp for a %s", r.cmd));
+      latency(0, $realtime - r.start_t);
+      reqs.delete(tag);
+    end else
+      notes.push_back($sformatf("NO MATCHING REQUEST: no outstanding request with tag %03h", tag));
+    entry("WrRsp", {comp_name, "->", orig_name}, $realtime, $realtime, tag_s(tag),
+          {status_s(t.wr_rsp_status), c}, a, b, "-", $sformatf("%0d", t.wr_rsp_port_id),
+          vcp(t.wr_rsp_pool, t.wr_rsp_vc),
+          $sformatf("WrRsp:%0d", get_bal(key("WrRsp", t.wr_rsp_port_id, t.wr_rsp_pool, t.wr_rsp_vc))),
+          lat, null, notes);
   endfunction
 
-  // --------------------------------------------------------------------------
-  protected function void log_rdrsp(ualink_upli_orignator_transaction t);
-    int    tag   = t.rd_rsp_tag;
-    int    beats = t.rd_rsp_num_beats + 1;
-    string info  = consume("RDRSP", t.rd_rsp_port_id, t.rd_rsp_pool, t.rd_rsp_vc);
-
+  // ==========================================================================
+  // RdRsp beat: collect per tag, print on the last beat
+  // ==========================================================================
+  protected function void on_rdrsp(ualink_upli_orignator_transaction t);
+    ualink_upli_trace_rec r;
+    int tag = t.rd_rsp_tag;
+    int b;
     n_rdrsp_beats++;
-    if (t.rd_rsp_last)       info = {info, " last"};
-    if (t.rd_rsp_data_error) info = {info, " !DATA_ERROR"};
-    if (req_time.exists(tag)) begin
-      rd_beats_seen[tag]++;
-      if (!req_is_rd[tag]) info = {info, " !RDRSP_FOR_WRITE"};
-      if (t.rd_rsp_last) begin
-        realtime l = $realtime - req_time[tag];
-        n_rdrsp++;
-        if (rd_beats_seen[tag] != beats)
-          info = {info, $sformatf(" !BEATS %0d of %0d", rd_beats_seen[tag], beats)};
-        info = {info, $sformatf(" lat=%0t req@%0t (%s)", l, req_time[tag], req_cmd_s[tag])};
-        latency(1, l);
-        clear_tag(tag);
-      end
-    end else begin
-      if (t.rd_rsp_last) n_rdrsp++;
-      n_unmatched++;
-      info = {info, " !NO_REQUEST"};
+    if (!rd_rsp.exists(tag)) begin
+      r = new();
+      r.start_t = $realtime;
+      r.tag     = tag;
+      r.beats   = t.rd_rsp_num_beats + 1;
+      r.port    = t.rd_rsp_port_id;
+      r.pool    = t.rd_rsp_pool;
+      r.vc      = t.rd_rsp_vc;
+      r.status  = t.rd_rsp_status;
+      rd_rsp[tag] = r;
     end
-    put("RDRSP", t.rd_rsp_port_id, vcp_s(t.rd_rsp_pool, t.rd_rsp_vc), $sformatf("%03h", tag),
-        status_s(t.rd_rsp_status), "", "", $sformatf("%0d/%0d", t.rd_rsp_offset, beats), info);
-    if (verbose && t.rd_rsp_data.size() > 0 && fd != 0)
-      $fdisplay(fd, "%16s  data=%s", "", data_s(t.rd_rsp_data[0]));
+    r = rd_rsp[tag];
+    r.end_t = $realtime;
+    r.data.push_back(t.rd_rsp_data.size() > 0 ? t.rd_rsp_data[0] : '0);
+    b = r.data.size() - 1;
+    if (!consume(key("RdRsp", t.rd_rsp_port_id, t.rd_rsp_pool, t.rd_rsp_vc)))
+      r.notes.push_back($sformatf("NO CREDIT: RdRsp beat %0d sent with no RdRsp credit left", b));
+    if (t.rd_rsp_offset != b)
+      r.notes.push_back($sformatf("BEAT ORDER: beat %0d has RdRspOffset %0d", b, t.rd_rsp_offset));
+    if (t.rd_rsp_data_error)
+      r.notes.push_back($sformatf("DATA ERROR: RdRspDataError set on beat %0d", b));
+    if (t.rd_rsp_status != 0)
+      r.status = t.rd_rsp_status;
+    if (t.rd_rsp_last || r.data.size() >= r.beats) begin
+      if (!t.rd_rsp_last)
+        r.notes.push_back($sformatf("LAST MISSING: beat %0d of %0d has no RdRspLast", b, r.beats));
+      else if (r.data.size() != r.beats)
+        r.notes.push_back($sformatf("BEAT COUNT: %0d beats, RdRspNumBeats says %0d", r.data.size(), r.beats));
+      rd_rsp.delete(tag);
+      print_rdrsp(r);
+    end
   endfunction
 
-  protected function void clear_tag(int tag);
-    req_time.delete(tag);
-    req_cmd_s.delete(tag);
-    req_is_rd.delete(tag);
-    rd_beats_seen.delete(tag);
+  protected function void print_rdrsp(ualink_upli_trace_rec r);
+    ualink_upli_trace_rec q;
+    string c = "", a = "", b = "", lat = "";
+    n_rdrsp++;
+    if (r.status != 0) r.notes.push_back($sformatf("STATUS: RdRspStatus = 0x%0h", r.status));
+    if (reqs.exists(r.tag)) begin
+      q   = reqs[r.tag];
+      c   = $sformatf(" (%s)", q.cmd);
+      a   = $sformatf("%015h", q.addr);
+      b   = $sformatf("%0d", q.bytes);
+      lat = ns(r.end_t - q.start_t);
+      if (!q.is_rd) r.notes.push_back($sformatf("WRONG RESPONSE TYPE: RdRsp for a %s", q.cmd));
+      latency(1, r.end_t - q.start_t);
+      reqs.delete(r.tag);
+    end else
+      r.notes.push_back($sformatf("NO MATCHING REQUEST: no outstanding request with tag %03h", r.tag));
+    entry("RdRsp", {comp_name, "->", orig_name}, r.start_t, r.end_t, tag_s(r.tag),
+          {status_s(r.status), c}, a, b, $sformatf("%0d", r.data.size()), $sformatf("%0d", r.port),
+          vcp(r.pool, r.vc), $sformatf("RdRsp:%0d", get_bal(key("RdRsp", r.port, r.pool, r.vc))),
+          lat, r, r.notes);
   endfunction
 
-  // --------------------------------------------------------------------------
+  // ==========================================================================
   // credit update: one line per port that carries credits this cycle
-  protected function void log_credit(string chan, bit [3:0] vld, bit [3:0] pool, int num[4], int vc[4]);
+  //   to_comp = 0 : completer gives Req / Dat credits to the originator
+  //   to_comp = 1 : originator gives WrRsp / RdRsp credits to the completer
+  // ==========================================================================
+  protected function void on_credit(string chan, bit to_comp, bit [3:0] vld, bit [3:0] pool,
+                                    bit [3:0] init_done, int num[4], int vc[4]);
+    string none[$];
+    string k;
     for (int p = 0; p < 4; p++) begin
       if (vld[p]) begin
-        string k = $sformatf("%s p%0d %s", chan, p, vcp_s(pool[p], vc[p]));
+        k = key(chan, p, pool[p], vc[p]);
         if (!bal.exists(k)) bal[k] = 0;
         bal[k] += num[p] + 1;
+        if (!init_done[p]) crd_init[k] = (crd_init.exists(k) ? crd_init[k] : 0) + num[p] + 1;
         n_crd_upd++;
-        put({"CRD:", chan}, p, vcp_s(pool[p], vc[p]), "", "", "", "", "",
-            $sformatf("+%0d crd=%0d", num[p] + 1, bal[k]));
+        entry(init_done[p] ? "CreditRet" : "CreditInit",
+              to_comp ? {orig_name, "->", comp_name} : {comp_name, "->", orig_name},
+              $realtime, $realtime, "", $sformatf("%s +%0d", chan, num[p] + 1), "", "", "",
+              $sformatf("%0d", p), vcp(pool[p], vc[p]), $sformatf("%s:%0d", chan, bal[k]), "",
+              null, none);
       end
     end
   endfunction
 
-  // --------------------------------------------------------------------------
-  virtual function void report_phase(uvm_phase phase);
-    string s, k;
-    int    t;
-    super.report_phase(phase);
-    if (fd == 0) return;
-
-    $fdisplay(fd, "#");
-    $fdisplay(fd, "# ==== Summary: link %s (%s) ====", link_name, link_desc);
-    s = "";
-    if (n_cmd.first(k)) do s = {s, $sformatf(" %s=%0d", k, n_cmd[k])}; while (n_cmd.next(k));
-    $fdisplay(fd, "#   Requests     :%s", (s == "") ? " none" : s);
-    $fdisplay(fd, "#   OrigData     : %0d beats", n_odata);
-    $fdisplay(fd, "#   WrRsp        : %0d", n_wrrsp);
-    $fdisplay(fd, "#   RdRsp        : %0d (%0d beats)", n_rdrsp, n_rdrsp_beats);
-    $fdisplay(fd, "#   Credit updates: %0d", n_crd_upd);
-    if (rd_lat_n > 0)
-      $fdisplay(fd, "#   Read  latency: min %0t  avg %0t  max %0t  (%0d)",
-                rd_lat_min, rd_lat_sum / rd_lat_n, rd_lat_max, rd_lat_n);
-    if (wr_lat_n > 0)
-      $fdisplay(fd, "#   Write latency: min %0t  avg %0t  max %0t  (%0d)",
-                wr_lat_min, wr_lat_sum / wr_lat_n, wr_lat_max, wr_lat_n);
-    if (req_time.num() == 0)
-      $fdisplay(fd, "#   Outstanding  : none");
-    else begin
-      $fdisplay(fd, "#   Outstanding  : %0d request(s) without a response", req_time.num());
-      if (req_time.first(t)) do
-        $fdisplay(fd, "#     tag %03h %-14s sent %0t", t, req_cmd_s[t], req_time[t]);
-      while (req_time.next(t));
+  // ==========================================================================
+  // end of test
+  // ==========================================================================
+  protected function void flush_incomplete();
+    int t;
+    foreach (wr_q[i]) begin
+      wr_q[i].notes.push_back($sformatf("INCOMPLETE: test ended after %0d of %0d data beats",
+                                        wr_q[i].data.size(), wr_q[i].beats));
+      print_req(wr_q[i]);
     end
-    if (wr_tag_q.size() > 0 || held_q.size() > 0)
-      $fdisplay(fd, "#   Incomplete writes: %0d still waiting for data, %0d beats without a request",
-                wr_tag_q.size(), held_q.size());
-    if (n_unmatched > 0) $fdisplay(fd, "#   Responses with no matching request: %0d", n_unmatched);
-    if (n_neg_crd > 0)   $fdisplay(fd, "#   Beats sent without a credit: %0d", n_neg_crd);
-    s = "";
-    if (bal.first(k)) do s = {s, $sformatf(" [%s]=%0d", k, bal[k])}; while (bal.next(k));
-    $fdisplay(fd, "#   Credits left :%s", (s == "") ? " none" : s);
-
-    if (req_time.num() > 0 || n_unmatched > 0 || n_neg_crd > 0)
-      `uvm_info("UPLI_TRACE", $sformatf("link %s: %0d outstanding, %0d unmatched responses, %0d beats without credit (see %s)",
-                link_name, req_time.num(), n_unmatched, n_neg_crd, file_name), UVM_LOW)
+    wr_q.delete();
+    if (rd_rsp.first(t)) do begin
+      rd_rsp[t].notes.push_back($sformatf("INCOMPLETE: test ended after %0d of %0d read beats",
+                                          rd_rsp[t].data.size(), rd_rsp[t].beats));
+      print_rdrsp(rd_rsp[t]);
+    end while (rd_rsp.next(t));
+    rd_rsp.delete();
   endfunction
 
-  virtual function void final_phase(uvm_phase phase);
-    super.final_phase(phase);
+  protected function void summary();
+    string s, k;
+    int    t;
     if (fd == 0) return;
-    users[file_name]--;
-    if (users[file_name] == 0) begin
-      $fclose(fd);
-      fds.delete(file_name);
+    $fdisplay(fd, "");
+    $fdisplay(fd, "+==============================================================================");
+    $fdisplay(fd, "| Summary  link %s : %s -> %s", link_name, orig_name, comp_name);
+    $fdisplay(fd, "+------------------------------------------------------------------------------");
+    s = "";
+    if (n_cmd.first(k)) do s = {s, $sformatf("%s=%0d  ", k, n_cmd[k])}; while (n_cmd.next(k));
+    $fdisplay(fd, "| Requests          : %s", (s == "") ? "none" : s);
+    $fdisplay(fd, "| Write data beats  : %0d", n_odata);
+    $fdisplay(fd, "| WrRsp             : %0d", n_wrrsp);
+    $fdisplay(fd, "| RdRsp             : %0d  (%0d beats)", n_rdrsp, n_rdrsp_beats);
+    if (rd_lat_n > 0)
+      $fdisplay(fd, "| Read  latency (ns): min %s  avg %s  max %s  over %0d", ns(rd_lat_min),
+                ns(rd_lat_sum / rd_lat_n), ns(rd_lat_max), rd_lat_n);
+    if (wr_lat_n > 0)
+      $fdisplay(fd, "| Write latency (ns): min %s  avg %s  max %s  over %0d", ns(wr_lat_min),
+                ns(wr_lat_sum / wr_lat_n), ns(wr_lat_max), wr_lat_n);
+    $fdisplay(fd, "| Credit updates    : %0d", n_crd_upd);
+    $fdisplay(fd, "| Credits           :  %-20s %7s   %11s", "channel port vc", "initial", "left at end");
+    if (bal.first(k)) do
+      $fdisplay(fd, "|                       %-20s %7s   %11d", k,
+                crd_init.exists(k) ? $sformatf("%0d", crd_init[k]) : "-", bal[k]);
+    while (bal.next(k));
+    if (reqs.num() == 0)
+      $fdisplay(fd, "| Outstanding       : none (every request got its response)");
+    else begin
+      $fdisplay(fd, "| Outstanding       : %0d request(s) never got a response:", reqs.num());
+      if (reqs.first(t)) do
+        $fdisplay(fd, "|                       tag %03h  %-17s addr %015h  sent at %s ns",
+                  t, reqs[t].cmd, reqs[t].addr, ns(reqs[t].start_t));
+      while (reqs.next(t));
     end
-    fd = 0;
+    $fdisplay(fd, "| Problems (**)     : %0d", n_errors);
+    $fdisplay(fd, "+==============================================================================");
+
+    if (reqs.num() > 0 || n_errors > 0)
+      `uvm_info("UPLI_TRACE", $sformatf("link %s: %0d outstanding request(s), %0d problem(s) - see %s",
+                link_name, reqs.num(), n_errors, file_name), UVM_LOW)
   endfunction
 
 endclass : ualink_upli_txn_logger

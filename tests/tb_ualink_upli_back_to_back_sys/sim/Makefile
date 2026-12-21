@@ -124,15 +124,8 @@ RUN_OPTS := \
 ###############################################################################
 # Targets
 ###############################################################################
-# [upli-trace] TRACE=1 -> +UPLI_TRACE (upli_A2B.log, upli_B2A.log in sim/)
-#              TRACE=2 -> +UPLI_TRACE_VERBOSE (also data / byte enables)
-#              SIM_ARGS="..." passes any other plusargs to simv
-ifeq ($(TRACE),1)
-  RUN_OPTS += +UPLI_TRACE
-endif
-ifeq ($(TRACE),2)
-  RUN_OPTS += +UPLI_TRACE_VERBOSE
-endif
+# [upli-trace] SIM_ARGS="..." passes extra plusargs to simv
+#              (the transaction log upli_A2B.log / upli_B2A.log is always written)
 RUN_OPTS += $(SIM_ARGS)
 
 all: check clean comp run

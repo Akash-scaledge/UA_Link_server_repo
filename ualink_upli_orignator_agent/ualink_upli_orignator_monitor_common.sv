@@ -161,6 +161,7 @@ task ualink_upli_orignator_monitor_common::sample_wr_rsp_credit_signals();
       wr_rsp_credit_h.wr_rsp_credit_port3_num  = `ORIG_MON_CB.wr_rsp_credit_port3_num;
       wr_rsp_credit_h.wr_rsp_credit_vld_parity = `ORIG_MON_CB.wr_rsp_credit_vld_parity;
       wr_rsp_credit_h.wr_rsp_credit_parity     = `ORIG_MON_CB.wr_rsp_credit_parity;
+      wr_rsp_credit_h.wr_rsp_credit_init_done  = `ORIG_MON_CB.wr_rsp_credit_init_done;   // [upli-trace]
 
       orignator_monitor.orig_mon_ap.write(wr_rsp_credit_h);
 
@@ -192,6 +193,7 @@ task ualink_upli_orignator_monitor_common::sample_rd_rsp_credit_signals();
       rd_rsp_credit_h.rd_rsp_credit_port3_num  = `ORIG_MON_CB.rd_rsp_credit_port3_num;
       rd_rsp_credit_h.rd_rsp_credit_vld_parity = `ORIG_MON_CB.rd_rsp_credit_vld_parity;
       rd_rsp_credit_h.rd_rsp_credit_parity     = `ORIG_MON_CB.rd_rsp_credit_parity;
+      rd_rsp_credit_h.rd_rsp_credit_init_done  = `ORIG_MON_CB.rd_rsp_credit_init_done;   // [upli-trace]
 
       orignator_monitor.orig_mon_ap.write(rd_rsp_credit_h);
 

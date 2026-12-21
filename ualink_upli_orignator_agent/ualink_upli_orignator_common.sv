@@ -176,6 +176,7 @@ task ualink_upli_orignator_common::sample_req_channel_credit();
       req_credit_h.req_credit_port3_num  = `ORIG_MON_CB.req_credit_port3_num;
       req_credit_h.req_credit_vld_parity = `ORIG_MON_CB.req_credit_vld_parity;
       req_credit_h.req_credit_parity     = `ORIG_MON_CB.req_credit_parity;
+      req_credit_h.req_credit_init_done  = `ORIG_MON_CB.req_credit_init_done;   // [upli-trace]
 
       if (mon_ap_en) orignator_monitor.orig_mon_ap.write(req_credit_h);   // [upli-trace] monitor copy only
 
@@ -234,6 +235,7 @@ task ualink_upli_orignator_common::sample_orig_data_channel_credit();
       orig_data_credit_h.orig_data_credit_port3_num  = `ORIG_MON_CB.orig_data_credit_port3_num;
       orig_data_credit_h.orig_data_credit_vld_parity = `ORIG_MON_CB.orig_data_credit_vld_parity;
       orig_data_credit_h.orig_data_credit_parity     = `ORIG_MON_CB.orig_data_credit_parity;
+      orig_data_credit_h.orig_data_credit_init_done  = `ORIG_MON_CB.orig_data_credit_init_done;   // [upli-trace]
 
       if (mon_ap_en) orignator_monitor.orig_mon_ap.write(orig_data_credit_h);   // [upli-trace] monitor copy only
 

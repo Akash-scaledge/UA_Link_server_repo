@@ -127,8 +127,7 @@ make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=<test> VERBOSITY=
 make -C tests/tb_ualink_upli_back_to_back_sys/sim fsdb UVM_TEST=<test>   # -> sim/upli.fsdb (Verdi)
 make -C tests/tb_ualink_upli_back_to_back_sys/sim vpd  UVM_TEST=<test>   # -> sim/upli.vpd  (DVE)
 ```
-Variables: `UVM_TEST`, `VERBOSITY`, `TIMEOUT` (ns), `ITERATIONS`, `TRACE` (1 = `+UPLI_TRACE`,
-2 = `+UPLI_TRACE_VERBOSE`), `SIM_ARGS` (extra plusargs). Recompile after any `.sv` change.
+Variables: `UVM_TEST`, `VERBOSITY`, `TIMEOUT` (ns), `ITERATIONS`, `SIM_ARGS` (extra plusargs). Recompile after any `.sv` change.
 Open waves from `sim/`: `verdi -ssf upli.fsdb -dbdir simv.daidir &` or `dve -vpd upli.vpd &`.
 Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `upli_if_b...[1]` (B1).
 
@@ -184,9 +183,11 @@ Known limitations:
   stays current.
 - Compile-check before handing over when possible (e.g. slang/pyslang against UVM sources); the
   modport-to-class-member assignments in `*_common::set_interface` are accepted by VCS.
-- Transaction log: `make run ... TRACE=1` -> `sim/upli_A2B.log` (links A0, B1) and `sim/upli_B2A.log`
+- Transaction log (always on): every run writes `sim/upli_A2B.log` (links A0, B1) and `sim/upli_B2A.log`
   (B0, A1); `ualink_upli_txn_logger` on each link's originator `orig_mon_ap`, built by the basic env.
-  One line per beat / credit update, tag pairing + latency, `!` flags, summary; file starts with HOW TO READ.
+  PCIe-VIP style: one entry per transaction (Request + write data, WrRsp, RdRsp + beats), wide columns
+  (start/end ns, Dir, Type, Tag, Cmd/Status, Address, Bytes, Beats, P, VC, CrdLeft, Lat), data as
+  4-dword rows, `**` problem lines, HOW TO READ at top, summary per link at the end. README §4 documents it.
   `*_common` runs in driver and monitor copies: only the copy with `mon_ap_en = 1` (monitor) writes the AP.
 - Debugging a stuck transaction: logs print one line per hop (`UPLI_COMP_RX`, `TL_P2P`,
   `UPLI_COMP_TX`, `UPLI_ORIG_RX`, `UPLI_P2P`); the last line shows where it stopped. Check credits

@@ -22,14 +22,16 @@ class ualink_upli_basic_env extends uvm_env;
   uvm_tlm_analysis_fifo #(ualink_upli_completer_transaction) b2a_req_fifo;  // TL-B completer -> TL-A originator
   uvm_tlm_analysis_fifo #(ualink_upli_orignator_transaction) a2b_rsp_fifo;  // TL-A originator -> TL-B completer
 
-  // [upli-trace] transaction log (+UPLI_TRACE): one logger per link, each fed by
-  //              the originator-side monitor, which sees all 8 channels of the link
+  // [upli-trace] transaction log: one logger per link, each fed by the
+  //              originator-side monitor, which sees all 8 channels of the link
   ualink_upli_txn_logger  trace_a0, trace_a1, trace_b0, trace_b1;
 
-  function ualink_upli_txn_logger make_trace(string inst, string link, string desc, string fname);
+  function ualink_upli_txn_logger make_trace(string inst, string link, string orig, string comp,
+                                             string fname);
     make_trace = ualink_upli_txn_logger::type_id::create(inst, this);
     make_trace.link_name = link;
-    make_trace.link_desc = desc;
+    make_trace.orig_name = orig;
+    make_trace.comp_name = comp;
     make_trace.file_name = fname;
   endfunction
   extern virtual function void connect_phase(uvm_phase phase);
@@ -75,12 +77,10 @@ function void ualink_upli_basic_env::build_phase(uvm_phase phase);
 
   // [upli-trace] upli_A2B.log: A's requests and B's responses (links A0, B1)
   //              upli_B2A.log: B's requests and A's responses (links B0, A1)
-  if ($test$plusargs("UPLI_TRACE")) begin
-    trace_a0 = make_trace("trace_a0", "A0", "A app orig  -> TL-A comp", "upli_A2B.log");
-    trace_b1 = make_trace("trace_b1", "B1", "TL-B orig   -> B app comp", "upli_A2B.log");
-    trace_b0 = make_trace("trace_b0", "B0", "B app orig  -> TL-B comp", "upli_B2A.log");
-    trace_a1 = make_trace("trace_a1", "A1", "TL-A orig   -> A app comp", "upli_B2A.log");
-  end
+  trace_a0 = make_trace("trace_a0", "A0", "AppA", "TL-A", "upli_A2B.log");
+  trace_b1 = make_trace("trace_b1", "B1", "TL-B", "AppB", "upli_A2B.log");
+  trace_b0 = make_trace("trace_b0", "B0", "AppB", "TL-B", "upli_B2A.log");
+  trace_a1 = make_trace("trace_a1", "A1", "TL-A", "AppA", "upli_B2A.log");
 
   a2b_req_fifo = new("a2b_req_fifo", this);
   b2a_rsp_fifo = new("b2a_rsp_fifo", this);
@@ -97,14 +97,12 @@ function void ualink_upli_basic_env::connect_phase(uvm_phase phase);
   tl_env_b.tl_rx_agent.comp_driver.req_out_ap.connect(b2a_req_fifo.analysis_export);
   tl_env.tl_tx_agent.orig_driver.rsp_out_ap.connect(a2b_rsp_fifo.analysis_export);
   // [upli-trace] each link observed once, from its originator-side monitor
-  if (trace_a0 != null) begin
-    if (upli_env.upli_orignator_agent.size() > 0)
-      upli_env.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(trace_a0.analysis_export);
-    if (upli_env_b.upli_orignator_agent.size() > 0)
-      upli_env_b.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(trace_b0.analysis_export);
-    tl_env.tl_tx_agent.orig_monitor.orig_mon_ap.connect(trace_a1.analysis_export);
-    tl_env_b.tl_tx_agent.orig_monitor.orig_mon_ap.connect(trace_b1.analysis_export);
-  end
+  if (upli_env.upli_orignator_agent.size() > 0)
+    upli_env.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(trace_a0.analysis_export);
+  if (upli_env_b.upli_orignator_agent.size() > 0)
+    upli_env_b.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(trace_b0.analysis_export);
+  tl_env.tl_tx_agent.orig_monitor.orig_mon_ap.connect(trace_a1.analysis_export);
+  tl_env_b.tl_tx_agent.orig_monitor.orig_mon_ap.connect(trace_b1.analysis_export);
 endfunction: connect_phase
 
 // [p2p] forwarding sequences run for the whole simulation (no objection)
