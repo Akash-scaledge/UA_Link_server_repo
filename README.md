@@ -147,6 +147,14 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
    `WrRspCreditInitDone[0]` / `RdRspCreditInitDone[0]`.
 7. **Responses** — a completer drives WrRsp (1 beat, 1 credit) and RdRsp (all beats back to back,
    `RdRspOffset`, `RdRspLast`, one credit per beat).
+8. **Memory model** <!-- [mem-model] --> — each completer config has a byte-addressed memory,
+   `cfg.mem` (`ualink_upli_mem_model`, `bit [7:0] mem[bit [63:0]]`). With `auto_response = 1`
+   a Write/WriteFull stores every OrigData byte whose byte enable is 1 at
+   `(ReqAddr & ~63) + 64*beat + byte`, and a Read/AtomicR returns RdRsp data from the same
+   addresses. A byte that was never written returns `mem.fill_byte` (0xA5), or a random byte
+   with `mem.fill_random = 1`, and the RdRsp entry in the transaction log gets a `-- MEM:` line.
+   Tests and scoreboards can peek or poke it: `m_cfg_b.comp_cfg[0].mem.read_byte(addr, written)`,
+   `write_byte(addr, data)`, `num_bytes()`, `clear()`.
 
 ---
 
@@ -334,6 +342,7 @@ Useful signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` —
 | `upli_rd_wr_test` | `upli_hndshk_seq` + `upli_wr_seq` | one Read and one Write from A's application reach TL-A on link A0 |
 | `upli_p2p_test` | `upli_hndshk_seq` + `upli_wr_seq` | A's Read and Write reach B's application; B's RdRsp (1 beat) and WrRsp come back to A with matching tags and status OKAY |
 | `upli_credit_return_test` | `upli_hndshk_seq` + `upli_wr_seq` | 16 Reads + 16 Writes A → B → A with only 2 Request credits per link (`+NUM_PAIRS=<n>`); passes only if every agent returns its credits |
+| `upli_mem_wr_rd_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | Writes A → B, reads them back, checks every byte against B's memory model; partial byte-enable overwrites keep the old bytes; a never-written block reads as the fill value (`+NUM_PAIRS=<n>`, default 8) <!-- [mem-model] --> |
 
 ---
 
@@ -487,6 +496,7 @@ The base test creates four config objects. Each is a `ualink_upli_cust_config` w
 | `max_number_of_pool_wr_rsp_credit[port]` | WrRsp pool credits an originator releases |
 | `max_number_of_pool_rd_rsp_credit[port]` | RdRsp pool credits an originator releases (one per data beat) |
 | `auto_response` | completer answers every request it receives (set on `m_cfg_b.comp_cfg[0]` for A → B) |
+| `mem` | completer only: byte-addressed memory answering reads (`fill_byte`, `fill_random`, `read_byte`, `write_byte`, `clear`) <!-- [mem-model] --> |
 | `bifurgation_mode` | `UPLI_BIF_X4_1` (1 port, default), `X2_2`, `X1_4` |
 | `max_number_of_vc_*_credit[port][vc]` | per-VC credits (not used yet) |
 | `*_width` | active signal widths (masked when driving) |
@@ -505,6 +515,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Two accelerators (A, B) joined TL-to-TL | Done — TLM pass-through, not flits yet |
 | WrRsp / RdRsp credits, response driving, auto response | Done (`upli_p2p_test`) |
 | Credit return after a beat is received | Done (`upli_credit_return_test`) — same port, same Pool/VC, up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
+| Completer memory model (write then read back) | Done (`upli_mem_wr_rd_test`) — byte-addressed, per accelerator, `cfg.mem`; atomics do not change memory yet <!-- [mem-model] --> |
 | Transaction log | Done — always written: `sim/upli_A2B.log`, `sim/upli_B2A.log` (see section 4) |
 | TL TX flits → TL RX decode between A and B | Not yet — TL RX transactor missing |
 | Parity generation and checking | Not yet |

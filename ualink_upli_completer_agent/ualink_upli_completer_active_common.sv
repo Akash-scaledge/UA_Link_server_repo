@@ -404,12 +404,19 @@ endtask: collect_requests
 // [p2p] make_response: Read/AtomicR -> read response (data beats = bytes/64,
 // 1..4), everything else -> write response. Status OKAY, tag echoed,
 // source/destination accelerator IDs swapped, Pool credit.
+// [mem-model] Write/WriteFull data is stored in cfg.mem (per byte enable);
+// read data is taken from cfg.mem. Bytes never written return the fill value
+// and are noted on the RdRsp entry of the transaction log ("-- MEM:").
 function void ualink_upli_completer_active_common::make_response(ualink_upli_completer_transaction t);
   ualink_upli_completer_transaction r;
-  int nbeats;
+  int nbeats, nbytes, n_unw, n;
+  bit [63:0] first_unw;
+  string note;
+  if (cfg.mem == null) cfg.mem = ualink_upli_mem_model::type_id::create({cfg.get_name(), "_mem"});
   r = ualink_upli_completer_transaction::type_id::create("auto_rsp");
   if (t.req_cmd inside {6'h03, 6'h30}) begin
-    nbeats = (((int'(t.req_len) + 1) * 4) + 63) / 64;
+    nbytes = (int'(t.req_len) + 1) * 4;
+    nbeats = (nbytes + 63) / 64;
     if (nbeats < 1) nbeats = 1;
     if (nbeats > 4) nbeats = 4;
     r.rd_rsp_vld             = 1;
@@ -420,12 +427,24 @@ function void ualink_upli_completer_active_common::make_response(ualink_upli_com
     r.rd_rsp_status          = '0;
     r.rd_rsp_vc              = t.req_vc;
     r.rd_rsp_pool            = 1'b1;
-    r.rd_rsp_data            = new[nbeats];
-    foreach (r.rd_rsp_data[b])
-      r.rd_rsp_data[b] = {16{16'hDA7A, 5'(b), t.req_tag}};   // recognisable pattern
+    n_unw = cfg.mem.read_req(64'(t.req_addr), nbytes, nbeats, r.rd_rsp_data, first_unw);
+    `uvm_info("UPLI_MEM", $sformatf("%s read Tag=0x%0h Addr=0x%0h %0d byte(s) in %0d beat(s) from memory",
+              driver.get_full_name(), t.req_tag, t.req_addr, nbytes, nbeats), UVM_MEDIUM)
+    if (n_unw > 0) begin
+      note = $sformatf("MEM: %0d of %0d byte(s) read were never written; returned %s (first at 0x%0h)",
+                       n_unw, nbytes, cfg.mem.fill_random ? "random bytes" : $sformatf("fill 0x%02h", cfg.mem.fill_byte),
+                       first_unw);
+      cfg.mem.put_rd_note(int'(t.req_tag), note);
+      `uvm_info("UPLI_MEM", $sformatf("%s Tag=0x%0h %s", driver.get_full_name(), t.req_tag, note), UVM_LOW)
+    end
     rd_rsp_q.push_back(r);
   end
   else begin
+    if (t.req_cmd inside {6'h28, 6'h29}) begin   // Write, WriteFull
+      n = cfg.mem.write_req(64'(t.req_addr), t.orig_data, t.orig_data_byte_en);
+      `uvm_info("UPLI_MEM", $sformatf("%s wrote Tag=0x%0h Addr=0x%0h %0d byte(s) from %0d beat(s) to memory",
+                driver.get_full_name(), t.req_tag, t.req_addr, n, t.orig_data.size()), UVM_MEDIUM)
+    end
     r.wr_rsp_vld             = 1;
     r.wr_rsp_port_id         = t.req_port_id;
     r.wr_rsp_tag             = t.req_tag;

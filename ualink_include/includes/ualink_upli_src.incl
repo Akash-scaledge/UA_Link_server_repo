@@ -1,4 +1,5 @@
 
+`include "ualink_upli_mem_model.sv"   // [mem-model] before the config that holds it
 `include "ualink_upli_config.sv"
 `include "ualink_upli_env_config.sv"
 `include "ualink_upli_transaction.svh"

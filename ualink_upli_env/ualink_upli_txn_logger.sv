@@ -41,6 +41,9 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
   string orig_name = "Orig";            // who drives Req / OrigData on this link
   string comp_name = "Comp";            // who drives WrRsp / RdRsp on this link
   string file_name = "upli_trace.log";
+  // [mem-model] memory of the completer on this link (set by the env); its
+  //             notes on reads of never-written bytes become "-- MEM:" lines
+  ualink_upli_mem_model mem;
 
   // ---- files shared between loggers -----------------------------------------
   static protected int fds[string];
@@ -56,6 +59,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
 
   // ---- credits: balance at the sender, key "<chan> p<port> <pool|vcN>" ------
   protected int bal[string];
+  protected string infos[$];                        // [mem-model] "-- " lines for the next entry
   protected int crd_init[string];
 
   // ---- statistics ------------------------------------------------------------
@@ -154,6 +158,8 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     $fdisplay(f, "#   ** ...    a problem with the entry above it. Find them all: grep -F '**' upli_*.log");
     $fdisplay(f, "#             NO CREDIT, DUPLICATE TAG, NO MATCHING REQUEST, WRONG RESPONSE TYPE, BEAT COUNT,");
     $fdisplay(f, "#             BEAT ORDER, LAST EARLY, LAST MISSING, DATA ERROR, STATUS, INCOMPLETE");
+    $fdisplay(f, "#   -- ...    information about the entry above, not a problem. Find them: grep -F -- '-- ' upli_*.log");
+    $fdisplay(f, "#             MEM: bytes read that were never written (the completer returned its fill value)");
     $fdisplay(f, "#   Summary   at the end of the file, one per link: counts, latency, credits, outstanding tags.");
     $fdisplay(f, "#   Handy     grep '^A0 ' (one link)   grep -v Credit (no credit lines)   grep ' 01a ' (one tag)");
     $fdisplay(f, "#");
@@ -266,7 +272,9 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
       $fdisplay(fd, "%s** %s", spaces(5), notes[i]);
       n_errors++;
     end
-    if (rows > 0 || notes.size() > 0) $fdisplay(fd, "");
+    foreach (infos[i]) $fdisplay(fd, "%s-- %s", spaces(5), infos[i]);
+    if (rows > 0 || notes.size() > 0 || infos.size() > 0) $fdisplay(fd, "");
+    infos.delete();
   endfunction
 
   // ==========================================================================
@@ -473,6 +481,10 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
       reqs.delete(r.tag);
     end else
       r.notes.push_back($sformatf("NO MATCHING REQUEST: no outstanding request with tag %03h", r.tag));
+    if (mem != null) begin
+      string m = mem.take_rd_note(r.tag);
+      if (m != "") infos.push_back(m);
+    end
     entry("RdRsp", {comp_name, "->", orig_name}, r.start_t, r.end_t, tag_s(r.tag),
           {status_s(r.status), c}, a, b, $sformatf("%0d", r.data.size()), $sformatf("%0d", r.port),
           vcp(r.pool, r.vc), $sformatf("RdRsp:%0d", get_bal(key("RdRsp", r.port, r.pool, r.vc))),
@@ -558,6 +570,10 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
                   t, reqs[t].cmd, reqs[t].addr, ns(reqs[t].start_t));
       while (reqs.next(t));
     end
+    if (mem != null)
+      $fdisplay(fd, "| Memory (%s)%s: %0d byte(s) stored, %0d write(s), %0d read(s), %0d never-written byte(s) read",
+                comp_name, spaces((comp_name.len() < 9) ? 9 - comp_name.len() : 0), mem.num_bytes(),
+                mem.n_writes, mem.n_reads, mem.n_bytes_unwritten_read);
     $fdisplay(fd, "| Problems (**)     : %0d", n_errors);
     $fdisplay(fd, "+==============================================================================");
 

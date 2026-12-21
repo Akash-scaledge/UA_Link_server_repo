@@ -25,6 +25,10 @@ class ualink_upli_config extends uvm_object;
   // [credit-ret] give a credit back for every beat received: Request/OrigData on a
   //              completer, WrRsp/RdRsp on an originator. 0 = initial credits only.
   bit credit_return = 1;
+  // [mem-model] byte-addressed memory behind this completer. With auto_response
+  //             = 1, Writes are stored here and Reads are answered from here.
+  //             Tests / scoreboards can peek: cfg.mem.read_byte(addr, written)
+  ualink_upli_mem_model mem;
 
   // Maximum number of Request credit to send by Completer to Originator
   int unsigned max_number_of_pool_request_cmd_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH];
@@ -137,6 +141,7 @@ class ualink_upli_config extends uvm_object;
 
   function new(string name = "ualink_upli_config");
     super.new(name);
+    mem = ualink_upli_mem_model::type_id::create({name, "_mem"});   // [mem-model]
   endfunction
 
   extern function void do_copy(uvm_object rhs);

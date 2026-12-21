@@ -103,6 +103,9 @@ function void ualink_upli_basic_env::connect_phase(uvm_phase phase);
     upli_env_b.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(trace_b0.analysis_export);
   tl_env.tl_tx_agent.orig_monitor.orig_mon_ap.connect(trace_a1.analysis_export);
   tl_env_b.tl_tx_agent.orig_monitor.orig_mon_ap.connect(trace_b1.analysis_export);
+  // [mem-model] responses on B1 come from B's memory, on A1 from A's memory
+  if (upli_cfg_b.comp_cfg.size() > 0) trace_b1.mem = upli_cfg_b.comp_cfg[0].mem;
+  if (upli_cfg.comp_cfg.size()   > 0) trace_a1.mem = upli_cfg.comp_cfg[0].mem;
 endfunction: connect_phase
 
 // [p2p] forwarding sequences run for the whole simulation (no objection)
