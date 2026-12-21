@@ -25,6 +25,10 @@ class ualink_upli_basic_env extends uvm_env;
   // [upli-trace] transaction log: one logger per link, each fed by the
   //              originator-side monitor, which sees all 8 channels of the link
   ualink_upli_txn_logger  trace_a0, trace_a1, trace_b0, trace_b1;
+  // [upli-sb] write/read data integrity scoreboards, one per direction:
+  //           sb_a2b: A's requests (A0) -> B's completer (B1), B's memory
+  //           sb_b2a: B's requests (B0) -> A's completer (A1), A's memory
+  ualink_upli_scoreboard  sb_a2b, sb_b2a;
 
   function ualink_upli_txn_logger make_trace(string inst, string link, string orig, string comp,
                                              string fname);
@@ -82,6 +86,12 @@ function void ualink_upli_basic_env::build_phase(uvm_phase phase);
   trace_b0 = make_trace("trace_b0", "B0", "AppB", "TL-B", "upli_B2A.log");
   trace_a1 = make_trace("trace_a1", "A1", "TL-A", "AppA", "upli_B2A.log");
 
+  // [upli-sb] scoreboards
+  sb_a2b = ualink_upli_scoreboard::type_id::create("sb_a2b", this);
+  sb_a2b.dir_name = "A->B";  sb_a2b.req_link_name = "A0";  sb_a2b.tgt_link_name = "B1";
+  sb_b2a = ualink_upli_scoreboard::type_id::create("sb_b2a", this);
+  sb_b2a.dir_name = "B->A";  sb_b2a.req_link_name = "B0";  sb_b2a.tgt_link_name = "A1";
+
   a2b_req_fifo = new("a2b_req_fifo", this);
   b2a_rsp_fifo = new("b2a_rsp_fifo", this);
   b2a_req_fifo = new("b2a_req_fifo", this);
@@ -106,6 +116,18 @@ function void ualink_upli_basic_env::connect_phase(uvm_phase phase);
   // [mem-model] responses on B1 come from B's memory, on A1 from A's memory
   if (upli_cfg_b.comp_cfg.size() > 0) trace_b1.mem = upli_cfg_b.comp_cfg[0].mem;
   if (upli_cfg.comp_cfg.size()   > 0) trace_a1.mem = upli_cfg.comp_cfg[0].mem;
+  // [upli-sb] requester side from the app originator monitor, target side
+  //           from the peer app completer monitor; target memory for checks
+  if (upli_env.upli_orignator_agent.size() > 0)
+    upli_env.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(sb_a2b.req_export);
+  if (upli_env_b.upli_completer_agent.size() > 0)
+    upli_env_b.upli_completer_agent[0].comp_monitor.comp_mon_ap.connect(sb_a2b.tgt_export);
+  if (upli_cfg_b.comp_cfg.size() > 0) sb_a2b.tgt_cfg = upli_cfg_b.comp_cfg[0];
+  if (upli_env_b.upli_orignator_agent.size() > 0)
+    upli_env_b.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(sb_b2a.req_export);
+  if (upli_env.upli_completer_agent.size() > 0)
+    upli_env.upli_completer_agent[0].comp_monitor.comp_mon_ap.connect(sb_b2a.tgt_export);
+  if (upli_cfg.comp_cfg.size() > 0) sb_b2a.tgt_cfg = upli_cfg.comp_cfg[0];
 endfunction: connect_phase
 
 // [p2p] forwarding sequences run for the whole simulation (no objection)

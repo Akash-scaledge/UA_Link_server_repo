@@ -119,6 +119,15 @@ Key fields: `max_number_of_pool_request_cmd_credit[port]`, `max_number_of_pool_o
    addresses (replaced the old `DA7A` pattern). Never-written bytes return `mem.fill_byte` (0xA5) or
    random (`mem.fill_random`), and the RdRsp log entry gets a `-- MEM:` info line (logger `mem` handle,
    set for links B1/A1 by the basic env). Scoreboards peek via `m_cfg_b.comp_cfg[0].mem.read_byte()`.
+9. Scoreboard (`[upli-sb]`): `ualink_upli_env/ualink_upli_scoreboard.sv`, always on, one per direction in
+   the basic env: `sb_a2b` (req side = A0 orig monitor, target = B1 **completer** monitor, `tgt_cfg` = B's
+   comp_cfg[0]) and `sb_b2a` (B0 -> A1). Per link: one response per request with matching tag, response
+   type, RdRsp/OrigData beat count/offset/last, status, Src/Dst swapped. Forwarding: B1 request == A0
+   request. Reference memory updated with A's write data when the Write reaches B1; Read expectation
+   snapshotted when the Read reaches B1; RdRsp compared on B1 and again on A0. End: outstanding (error
+   only if target `auto_response`), ref_mem == `cfg.mem`. Errors `uvm_error` ID `UPLI_SB`. Duplicate
+   outstanding tag = warning (`dup_tag_is_error`), because older seqs use random tags. Completer
+   `monitor_common` now publishes WrRsp, RdRsp (per beat), Req/OrigData credits on `comp_mon_ap`.
 
 Commands: Read 0x03, Write 0x28, WriteFull 0x29, WriteMessage 0x2A, AtomicR 0x30, AtomicNR 0x32.
 `ReqLen` = DWs−1; `ReqNumBeats` = beats−1; `ReqCmd[5]=1` means OrigData follows.
@@ -147,6 +156,7 @@ Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `up
 | `upli_rd_wr_test` | one Read + one Write reach TL-A and are forwarded to TL-B — passes |
 | `upli_p2p_test` | A's Read+Write reach B's app; RdRsp (1 beat) + WrRsp return to A with matching tags |
 | `upli_credit_return_test` | 16 Reads + 16 Writes A→B→A on 2 Req / 2 OrigData / 1 WrRsp / 1 RdRsp credits per link (`+NUM_PAIRS=<n>`) |
+| `upli_sb_rand_test` | random overlapping Writes/Reads (partial BE, 1..4 beats, many outstanding, unique tags) checked by the scoreboard (`+NUM_TXNS=<n>`, default 64). `+SB_CORRUPT=1` pokes B's memory: run must FAIL with `UPLI_SB` errors (scoreboard self-test). Seq: `upli_sb_rand_seq` |
 | `upli_mem_wr_rd_test` | write then read back through B's memory, every byte checked; partial-BE overwrites; unwritten block reads fill; peeks B's memory (`+NUM_PAIRS=<n>`, default 8). Seqs: `upli_mem_wr_seq` / `upli_mem_rd_seq` (chosen addr) |
 
 New test = sequence (`uvm_sequence #(ualink_upli_orignator_transaction)`, `randomize() with {...}`),
@@ -166,7 +176,7 @@ sequences it uses** (before `endpackage`). Without credits nothing is ever sent.
 
 ## 8. Open issues and next steps
 
-Next (in order): transaction field constraints → checkers/scoreboard (memory model done; use `cfg.mem`) → coverage →
+Next (in order): transaction field constraints (unique tags!) → coverage →
 debug `ualink_tl_tx_flit_transactor` → write TL RX transactor → replace the TLM pass-through with flits.
 
 Known limitations:
@@ -175,7 +185,8 @@ Known limitations:
 - `ualink_upli_env` hard-codes interface indices (all originator agents → if 0, completers → if 1).
 - Memory model: atomics do not change memory; beat b always maps to `(ReqAddr & ~63) + 64*b` (per-beat
   `OrigDataOffset` is not used); RdRsp beat count is still bytes/64 even for unaligned reads.
-- No parity driven. Completer `monitor_common` WrRsp / RdRsp / Req-credit / OrigData-credit samplers are empty stubs.
+- No parity driven.
+- Scoreboard: no ordering rules checked (responses may come in any order); atomics not modelled.
 - TL TX transactor: uncompressed **response** FTYPE set to 0x1 (must be 0x2); `data_64B` never
   allocated; POOL copied from UPLI ReqPool (must come from TL credit management); RD/WR derived
   from `req_cmd`; no read-response data half-flits, byte-enable / atomic half-flits, packing,

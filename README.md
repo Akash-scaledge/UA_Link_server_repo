@@ -155,6 +155,32 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
    with `mem.fill_random = 1`, and the RdRsp entry in the transaction log gets a `-- MEM:` line.
    Tests and scoreboards can peek or poke it: `m_cfg_b.comp_cfg[0].mem.read_byte(addr, written)`,
    `write_byte(addr, data)`, `num_bytes()`, `clear()`.
+9. **Scoreboard** <!-- [upli-sb] --> — `ualink_upli_env/ualink_upli_scoreboard.sv`, one per direction
+   in `ualink_upli_basic_env`: `sb_a2b` (A's requests: A0 → B1, B's memory) and `sb_b2a`
+   (B's requests: B0 → A1, A's memory). Each gets the requester link from the app originator
+   monitor and the target link from the peer app completer monitor. It is always on and checks:
+   - **Tags and responses**, on each link: every Request gets exactly one response with its tag
+     (a response with no outstanding request of that tag is an error, so a second response is
+     caught); Read/AtomicR get a RdRsp, everything else a WrRsp; RdRsp beat count (bytes/64,
+     1..4), `RdRspOffset`, `RdRspLast`, `RdRspNumBeats`; OrigData beat count, offset and last;
+     status OKAY; no data error; response Src/Dst IDs are the request's Dst/Src.
+   - **Forwarding**: each Request on the target link equals the one sent on the requester link
+     (command, address, length, beats, byte enables, enabled data bytes).
+   - **Data integrity**: a reference memory takes each Write's enabled bytes (requester's data)
+     when the Write reaches the target, in the target's order. When a Read reaches the target its
+     expected data is taken from the reference memory (never-written bytes = the memory's fill
+     byte; not checked with `fill_random`). The RdRsp is compared byte by byte twice: on the
+     target link (data out of the completer) and on the requester link (after the TL path), so a
+     mismatch says where the data went wrong.
+   - **End of test**: nothing outstanding (an error only when the target has
+     `auto_response = 1`; otherwise listed as info), and every reference byte equals the target's
+     `cfg.mem`.
+   Errors use ID `UPLI_SB` (`grep UPLI_SB` the sim log); `report_phase` prints a summary per
+   direction. Knobs: `m_env.sb_a2b.dup_tag_is_error` (a request reusing an outstanding tag is a
+   warning by default, because the existing sequences pick random tags), `max_byte_errs`.
+   The completer monitor (`ualink_upli_completer_monitor_common`) publishes on `comp_mon_ap`
+   every Request, OrigData beat, WrRsp, RdRsp beat (`rd_rsp_data[0]` = that beat) and credit
+   update it sees, so a completer's link can be checked from the completer side.
 
 ---
 
@@ -343,6 +369,7 @@ Useful signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` —
 | `upli_p2p_test` | `upli_hndshk_seq` + `upli_wr_seq` | A's Read and Write reach B's application; B's RdRsp (1 beat) and WrRsp come back to A with matching tags and status OKAY |
 | `upli_credit_return_test` | `upli_hndshk_seq` + `upli_wr_seq` | 16 Reads + 16 Writes A → B → A with only 2 Request credits per link (`+NUM_PAIRS=<n>`); passes only if every agent returns its credits |
 | `upli_mem_wr_rd_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | Writes A → B, reads them back, checks every byte against B's memory model; partial byte-enable overwrites keep the old bytes; a never-written block reads as the fill value (`+NUM_PAIRS=<n>`, default 8) <!-- [mem-model] --> |
+| `upli_sb_rand_test` | `upli_sb_rand_seq` | Random Writes/Reads A → B → A over a 1 KB window (overlapping, partial byte enables, 1..4 beats, many outstanding); all data checked by the scoreboard (`+NUM_TXNS=<n>`, default 64). `+SB_CORRUPT=1` changes one byte of B's memory behind the scoreboard: that run must FAIL with `UPLI_SB` errors <!-- [upli-sb] --> |
 
 ---
 
@@ -516,6 +543,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | WrRsp / RdRsp credits, response driving, auto response | Done (`upli_p2p_test`) |
 | Credit return after a beat is received | Done (`upli_credit_return_test`) — same port, same Pool/VC, up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
 | Completer memory model (write then read back) | Done (`upli_mem_wr_rd_test`) — byte-addressed, per accelerator, `cfg.mem`; atomics do not change memory yet <!-- [mem-model] --> |
+| Write/read data integrity scoreboard, tag / one-response checks | Done (`upli_sb_rand_test`; also active in every other test) — reference memory, RdRsp checked on the target and requester links, forwarding check, end-of-test memory compare <!-- [upli-sb] --> |
 | Transaction log | Done — always written: `sim/upli_A2B.log`, `sim/upli_B2A.log` (see section 4) |
 | TL TX flits → TL RX decode between A and B | Not yet — TL RX transactor missing |
 | Parity generation and checking | Not yet |

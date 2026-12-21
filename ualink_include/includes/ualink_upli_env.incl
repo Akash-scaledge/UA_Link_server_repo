@@ -1,3 +1,4 @@
 
 `include "ualink_upli_txn_logger.sv"   // [upli-trace] transaction log
+`include "ualink_upli_scoreboard.sv"   // [upli-sb] write/read data integrity scoreboard
 `include "ualink_upli_env.sv"
