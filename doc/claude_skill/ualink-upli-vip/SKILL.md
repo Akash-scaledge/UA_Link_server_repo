@@ -1,0 +1,186 @@
+---
+name: ualink-upli-vip
+description: Project context for the UALink UPLI UVM VIP (git-scaledge/UALINK). Use whenever working on this VIP — its agents, TL env, A<->B peer-to-peer testbench, tests, Makefile, waveforms, or next tasks.
+---
+
+# UALink UPLI VIP — project guide
+
+A UVM verification IP for the **UALink Protocol Level Interface (UPLI)** between an accelerator
+and the UALink Transaction Layer (TL), per the **UALink 200 Rev 1.0** spec: Chapter 2 (UPLI),
+Chapter 4 (reset and connection), Chapter 5 (TL). Team focus: **UPLI → TL transactions**.
+Prefer functionality first; cycle-level spec timing is secondary unless asked.
+
+## 1. Where things are
+
+| What | Where |
+|---|---|
+| Official repo (work happens here) | `git@github.com:git-scaledge/UALINK.git`, work branch `akash/hndshk` |
+| Reference mirror Claude can read/write | `Akash-scaledge/UA_Link_server_repo`, branch `moba_12/18` (kept in sync with the official repo; the official repo cannot be shared with Claude) |
+| Simulator | VCS Q-2020.03, UVM 1.1c, Verdi Q-2020.03, DVE |
+| Server shell | **csh/tcsh** — no bash heredocs (`<<'EOF'`); run scripts with `bash script.sh`; create small files with `printf` |
+| Spec | `UALink200_Specification_v1.0_Evaluation_Copy.pdf` (project knowledge) |
+
+## 2. Repository layout
+
+```
+UALINK/
+├── README.md                              full user guide (keep it updated)
+├── ualink_include/define/ualink_upli_defines.sv   widths, UPLI_NUM_OF_* counts
+├── ualink_include/interface/              originator / completer / top UPLI interfaces
+├── ualink_include/package/                ualink_upli_pkg, ualink_upli_enum_pkg, ualink_tl_pkg
+├── src/                                   transactions + configs
+│   ├── ualink_upli_transaction.svh        base item: all 4 channels + credit fields
+│   ├── ualink_upli_orignator_transaction.sv / ualink_upli_completer_transaction.sv
+│   ├── ualink_upli_config.sv              per-agent config (credits, widths, auto_response)
+│   └── ualink_upli_env_config.sv          upli_vif + orig_cfg[] + comp_cfg[]
+├── ualink_upli_orignator_agent/           agent, driver, monitor, sequencer, *_common
+├── ualink_upli_completer_agent/           agent, driver, monitor, sequencer, *_common
+├── ualink_upli_env/ualink_upli_env.sv
+├── Transaction_Layer/ualink_tl_env/       tl_rx_agent (completer), tl_tx_agent (originator), tx_transactor
+├── Transaction_Layer/ualink_tl_tx_flit_transactor/   UPLI -> TL flits (has known bugs, see §8)
+└── tests/tb_ualink_upli_back_to_back_sys/
+    ├── top/ualink_upli_top.sv             clock, sync reset, upli_if + upli_if_b, run_test
+    ├── hdl/ualink_upli_hdl_wrapper.sv     orig[i] <-> comp[i] wiring
+    ├── pkg/ualink_upli_env_pkg.sv         includes env, sequences, tests (order matters)
+    ├── env/                               basic env, cust config, ualink_p2p_fwd_seqs.sv
+    ├── test/                              tests + sequences
+    └── sim/Makefile
+```
+
+Spelling in the code is **"orignator"** (sic) in most file/class names; the driver/agent classes
+use `ualink_upli_originator_*`. Match whatever the file already uses.
+
+## 3. Architecture (peer-to-peer, two accelerators)
+
+```
+ ualink_upli_top: upli_if (A, config_db "upli_vif"), upli_if_b (B, "upli_vif_b")
+                  each with 2 link pairs: upli_orignator_interface[0..1] <-> upli_completer_interface[0..1]
+
+ uvm_test_top.m_env (ualink_upli_basic_env)
+   upli_env    A app : upli_orignator_agent_0 (link A0), upli_completer_agent_0 (A1)
+   tl_env      TL-A  : tl_rx_agent completer (A0),       tl_tx_agent originator (A1)
+   tl_env_b    TL-B  : tl_rx_agent completer (B0),       tl_tx_agent originator (B1)
+   upli_env_b  B app : upli_orignator_agent_0 (B0),      upli_completer_agent_0 (B1)
+   a2b_req_fifo, b2a_rsp_fifo, b2a_req_fifo, a2b_rsp_fifo   (TL-A <-> TL-B TLM pass-through)
+```
+
+A → B request and response:
+```
+A app orig --A0--> TL-A comp --a2b_req_fifo--> TL-B orig --B1--> B app comp (auto_response)
+A app orig <--A0-- TL-A comp <--b2a_rsp_fifo-- TL-B orig <--B1-- B app comp
+```
+
+- Completer `collect_requests()` assembles Request + all OrigData beats → `comp_driver.req_out_ap`.
+- Originator `collect_wr_responses()` / `collect_rd_responses()` → `orig_driver.rsp_out_ap`.
+- `ualink_p2p_fwd_req_seq` / `ualink_p2p_fwd_rsp_seq` run forever in `m_env.run_phase` on the
+  peer TL's sequencers. **Do not start test sequences on TL sequencers.**
+- The TLM pass-through stands in for TL TX flits → link → TL RX until a TL RX transactor exists.
+
+Agent pattern: thin UVM shells; logic is in plain classes — `*_common` (credit/handshake sampling,
+counters), `*_active_common` (driving), `*_monitor_common` (monitor sampling). Driver
+`run_phase` calls `common.start()` after each reset. Clocking-block macros: `` `ORIG_DRV_CB ``,
+`` `ORIG_MON_CB ``, `` `COMP_DRV_CB ``, `` `COMP_MON_CB ``.
+
+### Configs (four objects, created in `ualink_upli_base_test`)
+
+| Config | Used by |
+|---|---|
+| `m_cfg` | `upli_env` (A app) |
+| `m_tl_cfg` | `tl_env` (TL-A: `tl_tx_agent`=`orig_cfg[0]`, `tl_rx_agent`=`comp_cfg[0]`) |
+| `m_cfg_b` | `upli_env_b` (B app) |
+| `m_tl_cfg_b` | `tl_env_b` (TL-B) |
+
+Key fields: `max_number_of_pool_request_cmd_credit[port]`, `max_number_of_pool_orig_data_credit[port]`
+(completer releases), `max_number_of_pool_wr_rsp_credit[port]`, `max_number_of_pool_rd_rsp_credit[port]`
+(originator releases), `auto_response` (completer answers every request).
+
+## 4. Protocol behaviour implemented
+
+1. Reset low 100 ns, de-asserted on a `posedge upli_clk` (spec 4.1).
+2. Connection handshake (spec 4.3): `OrigClkReq`→`CompClkAck`, `CompClkReq`→`OrigClkAck`, one cycle
+   after reset; both sides connect independently; nothing moves until all four are high; held until reset.
+3. Initial credits on **port 0, pool only**, up to 4 per cycle (`*Num` = value+1), then
+   `*CreditInitDone[0]` held high. Completer: Req + OrigData. Originator: WrRsp + RdRsp.
+4. Originator sends a request only with credits: Read = 1 Req credit; Write/Atomic = 1 Req +
+   `ReqNumBeats+1` OrigData credits (`check_credit_to_send_req()`).
+5. OrigData: beat 0 in the same cycle as `ReqVld`, then back to back, `OrigDataOffset` 0..3,
+   `OrigDataLast` on the final beat (`drive_orig_data_beats()`).
+6. Responses: completer drives WrRsp (1 beat, 1 credit) and RdRsp (all beats, one credit per beat,
+   `RdRspOffset`, `RdRspLast`). `auto_response`: Read/AtomicR (0x03/0x30) → RdRsp with
+   bytes/64 beats (1..4); everything else → WrRsp; status OKAY; tag echoed; src/dst IDs swapped.
+
+Commands: Read 0x03, Write 0x28, WriteFull 0x29, WriteMessage 0x2A, AtomicR 0x30, AtomicNR 0x32.
+`ReqLen` = DWs−1; `ReqNumBeats` = beats−1; `ReqCmd[5]=1` means OrigData follows.
+
+## 5. Build, run, waves
+
+From the repo root (`make` must run in `sim/` — use `-C`):
+
+```
+make -C tests/tb_ualink_upli_back_to_back_sys/sim clean comp
+make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=<test> VERBOSITY=UVM_MEDIUM
+make -C tests/tb_ualink_upli_back_to_back_sys/sim fsdb UVM_TEST=<test>   # -> sim/upli.fsdb (Verdi)
+make -C tests/tb_ualink_upli_back_to_back_sys/sim vpd  UVM_TEST=<test>   # -> sim/upli.vpd  (DVE)
+```
+Variables: `UVM_TEST`, `VERBOSITY`, `TIMEOUT` (ns), `ITERATIONS`. Recompile after any `.sv` change.
+Open waves from `sim/`: `verdi -ssf upli.fsdb -dbdir simv.daidir &` or `dve -vpd upli.vpd &`.
+Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `upli_if_b...[1]` (B1).
+
+## 6. Tests
+
+| Test | What it proves |
+|---|---|
+| `ualink_upli_base_test` | builds both stacks, prints topology (base class) |
+| `upli_hndshk_test` | handshake on links A0/A1; one Read reaches TL-A — passes |
+| `upli_wr_test` | one 2-beat Write with OrigData reaches TL-A |
+| `upli_rd_wr_test` | one Read + one Write reach TL-A and are forwarded to TL-B — passes |
+| `upli_p2p_test` | A's Read+Write reach B's app; RdRsp (1 beat) + WrRsp return to A with matching tags |
+
+New test = sequence (`uvm_sequence #(ualink_upli_orignator_transaction)`, `randomize() with {...}`),
+test extending `ualink_upli_base_test` (set credits in `build_phase`, start on
+`m_env.upli_env.upli_orignator_agent[0].orig_sequencer`, keep the objection after the sequence
+because `finish_item` returns when queued), and `` `include `` lines in the env package **after all
+sequences it uses** (before `endpackage`). Without credits nothing is ever sent.
+
+## 7. History: bugs found and fixed
+
+- HDL wrapper: all 52 credit `assign`s were reversed (credit nets X). Credits flow receiver → sender.
+- `ualink_upli_transaction::do_copy` copied no OrigData beats (`foreach` over the empty clone).
+- Completer handshake and credit release were stubs; originator data driven from a separate thread
+  (could miss the `ReqVld` cycle); a write whose data slot was busy was dropped.
+- Reset de-asserted between clock edges; now on `posedge upli_clk`.
+- TL agents shared config objects with the app agents; now separate (`m_tl_cfg`, `m_tl_cfg_b`).
+
+## 8. Open issues and next steps
+
+Next (in order): credit return (completer returns Req/OrigData credits, originator returns WrRsp/RdRsp
+credits, replaying VC/pool) → transaction field constraints → checkers/scoreboard → coverage →
+debug `ualink_tl_tx_flit_transactor` → write TL RX transactor → replace the TLM pass-through with flits.
+
+Known limitations:
+- No credit return: ~4 requests per test before something stalls.
+- Port 0 / X4_1 only: config credit arrays and `upli_req_q` were sized by width, not port count.
+- `ualink_upli_env` hard-codes interface indices (all originator agents → if 0, completers → if 1).
+- No parity driven. Completer `*_common` per-beat `comp_mon_ap` writes duplicate (driver + monitor).
+- TL TX transactor: uncompressed **response** FTYPE set to 0x1 (must be 0x2); `data_64B` never
+  allocated; POOL copied from UPLI ReqPool (must come from TL credit management); RD/WR derived
+  from `req_cmd`; no read-response data half-flits, byte-enable / atomic half-flits, packing,
+  flow control or 4-request / 8-response rate limits.
+- `make regress` lists a non-existent test and builds wrong log names.
+
+## 9. How to work on this project
+
+- **Deliver changes as bash scripts** the user runs from the repo root: idempotent (marker check,
+  `[skip]` on re-run), backup each changed file once as `<file>.<tag>.bak` (git ignores `*.bak`),
+  **preserve CRLF** line endings (most files are CRLF: convert to LF, edit, convert back),
+  fail loudly with the restore command if an anchor is not found.
+- **Apply the same change to the `moba_12/18` mirror** in the same turn and push, so the reference
+  stays current.
+- Compile-check before handing over when possible (e.g. slang/pyslang against UVM sources); the
+  modport-to-class-member assignments in `*_common::set_interface` are accepted by VCS.
+- Debugging a stuck transaction: logs print one line per hop (`UPLI_COMP_RX`, `TL_P2P`,
+  `UPLI_COMP_TX`, `UPLI_ORIG_RX`, `UPLI_P2P`); the last line shows where it stopped. Check credits
+  (`*_credit_init_done`, `*_credit_vld`) first.
+- "Test not found" at run time = the test is not `` `include ``d in the env package, or `simv` is stale.
+- Commit only sources: `README.md src ualink_upli_* tests/.../{env,hdl,pkg,test,top} sim/Makefile`;
+  never `simv`, logs, `DVEfiles/`, `novas.*`, `dump_vpd.tcl`, `*.bak`.
