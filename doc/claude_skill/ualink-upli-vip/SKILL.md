@@ -127,7 +127,8 @@ make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=<test> VERBOSITY=
 make -C tests/tb_ualink_upli_back_to_back_sys/sim fsdb UVM_TEST=<test>   # -> sim/upli.fsdb (Verdi)
 make -C tests/tb_ualink_upli_back_to_back_sys/sim vpd  UVM_TEST=<test>   # -> sim/upli.vpd  (DVE)
 ```
-Variables: `UVM_TEST`, `VERBOSITY`, `TIMEOUT` (ns), `ITERATIONS`. Recompile after any `.sv` change.
+Variables: `UVM_TEST`, `VERBOSITY`, `TIMEOUT` (ns), `ITERATIONS`, `TRACE` (1 = `+UPLI_TRACE`,
+2 = `+UPLI_TRACE_VERBOSE`), `SIM_ARGS` (extra plusargs). Recompile after any `.sv` change.
 Open waves from `sim/`: `verdi -ssf upli.fsdb -dbdir simv.daidir &` or `dve -vpd upli.vpd &`.
 Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `upli_if_b...[1]` (B1).
 
@@ -166,7 +167,7 @@ Known limitations:
 - Credits return immediately on receipt (no back-pressure / delayed-return model).
 - Port 0 / X4_1 only: config credit arrays and `upli_req_q` were sized by width, not port count.
 - `ualink_upli_env` hard-codes interface indices (all originator agents → if 0, completers → if 1).
-- No parity driven. Completer `*_common` per-beat `comp_mon_ap` writes duplicate (driver + monitor).
+- No parity driven. Completer `monitor_common` WrRsp / RdRsp / Req-credit / OrigData-credit samplers are empty stubs.
 - TL TX transactor: uncompressed **response** FTYPE set to 0x1 (must be 0x2); `data_64B` never
   allocated; POOL copied from UPLI ReqPool (must come from TL credit management); RD/WR derived
   from `req_cmd`; no read-response data half-flits, byte-enable / atomic half-flits, packing,
@@ -183,6 +184,10 @@ Known limitations:
   stays current.
 - Compile-check before handing over when possible (e.g. slang/pyslang against UVM sources); the
   modport-to-class-member assignments in `*_common::set_interface` are accepted by VCS.
+- Transaction log: `make run ... TRACE=1` -> `sim/upli_A2B.log` (links A0, B1) and `sim/upli_B2A.log`
+  (B0, A1); `ualink_upli_txn_logger` on each link's originator `orig_mon_ap`, built by the basic env.
+  One line per beat / credit update, tag pairing + latency, `!` flags, summary; file starts with HOW TO READ.
+  `*_common` runs in driver and monitor copies: only the copy with `mon_ap_en = 1` (monitor) writes the AP.
 - Debugging a stuck transaction: logs print one line per hop (`UPLI_COMP_RX`, `TL_P2P`,
   `UPLI_COMP_TX`, `UPLI_ORIG_RX`, `UPLI_P2P`); the last line shows where it stopped. Check credits
   (`*_credit_init_done`, `*_credit_vld`) first.

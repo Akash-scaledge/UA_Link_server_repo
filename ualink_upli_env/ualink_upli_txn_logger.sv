@@ -78,8 +78,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
       if (fds[file_name] == 0)
         `uvm_error("UPLI_TRACE", $sformatf("cannot open %s", file_name))
       else begin
-        $fdisplay(fds[file_name], "# UALink UPLI transaction log  (%s)", file_name);
-        $fdisplay(fds[file_name], "#   +UPLI_TRACE_VERBOSE adds data / byte enables of each beat");
+        how_to_read(fds[file_name]);
       end
     end
     users[file_name]++;
@@ -91,6 +90,47 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     if (fd == 0) return;
     $fdisplay(fd, "#   link %-3s : %s  (%s)", link_name, link_desc, get_full_name());
     `uvm_info("UPLI_TRACE", $sformatf("link %s (%s) -> %s", link_name, link_desc, file_name), UVM_LOW)
+  endfunction
+
+  // HOW TO READ block at the top of every log file
+  protected function void how_to_read(int f);
+    $fdisplay(f, "# ==============================================================================");
+    $fdisplay(f, "# UALink UPLI transaction log : %s", file_name);
+    $fdisplay(f, "# ==============================================================================");
+    $fdisplay(f, "# HOW TO READ THIS LOG");
+    $fdisplay(f, "#   upli_A2B.log = requests made by accelerator A (links A0, B1) and B's responses.");
+    $fdisplay(f, "#   upli_B2A.log = requests made by accelerator B (links B0, A1) and A's responses.");
+    $fdisplay(f, "#   A request is logged once per hop: e.g. A's Read appears on A0 (A app -> TL-A)");
+    $fdisplay(f, "#   and again on B1 (TL-B -> B app) with the same TAG; its RdRsp comes back on B1");
+    $fdisplay(f, "#   first, then on A0. One line = one beat or one credit update, in time order.");
+    $fdisplay(f, "#");
+    $fdisplay(f, "#   TIME   time of the clock edge the beat was sampled on");
+    $fdisplay(f, "#   LINK   link the beat was seen on (see the link list below)");
+    $fdisplay(f, "#   CHAN   REQ    request          (originator -> completer)");
+    $fdisplay(f, "#          ODATA  write data beat  (originator -> completer)");
+    $fdisplay(f, "#          WRRSP  write response   (completer -> originator)");
+    $fdisplay(f, "#          RDRSP  read data beat   (completer -> originator)");
+    $fdisplay(f, "#          CRD:x  credits for channel x given to its sender (+n = credits added)");
+    $fdisplay(f, "#   P      port            VC  pool or vc<n>");
+    $fdisplay(f, "#   TAG    request tag (hex). ODATA shows the tag of the write it belongs to.");
+    $fdisplay(f, "#   CMD/STATUS  command name on REQ, response status on WRRSP / RDRSP");
+    $fdisplay(f, "#   ADDR   request address (hex)   SIZE  request bytes = (ReqLen+1)*4");
+    $fdisplay(f, "#   BEAT   REQ: data beats that follow; ODATA / RDRSP: offset/total beats");
+    $fdisplay(f, "#   INFO   crd=n        sender's credits left for this channel/port/VC after the beat");
+    $fdisplay(f, "#          last         last beat of the burst");
+    $fdisplay(f, "#          lat=t req@t  response latency, and when the request was sent");
+    $fdisplay(f, "#          src= dst=    source / destination accelerator IDs");
+    $fdisplay(f, "#   Flags (start with !, find them all with: grep '!' upli_*.log)");
+    $fdisplay(f, "#          !NO_CREDIT   beat sent with no credit left      !DUP_TAG   tag reused while outstanding");
+    $fdisplay(f, "#          !NO_REQUEST  response with no matching request  !BEATS     wrong number of read beats");
+    $fdisplay(f, "#          !LAST_EARLY / !NO_LAST  write data Last wrong   !DATA_ERROR  data error bit set");
+    $fdisplay(f, "#          !WRRSP_FOR_READ / !RDRSP_FOR_WRITE  wrong response type for the request");
+    $fdisplay(f, "#   +UPLI_TRACE_VERBOSE (make TRACE=2) adds a data= be= line under every data beat.");
+    $fdisplay(f, "#   Each link ends with a Summary: counts, latency min/avg/max, outstanding tags,");
+    $fdisplay(f, "#   credits left. Outstanding tags at the end = requests that never got a response.");
+    $fdisplay(f, "#   Handy: grep ' A0 ' (one link)   grep -v CRD: (no credit lines)   grep ' 01a ' (one tag)");
+    $fdisplay(f, "#");
+    $fdisplay(f, "# LINKS IN THIS FILE");
   endfunction
 
   // column header: once per file, under the link legend, before the first line
