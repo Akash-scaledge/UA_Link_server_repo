@@ -207,29 +207,30 @@ the list of links in it, then the column header.
 
 #### Layout
 
-One entry per transaction, printed when the transaction is complete, so entries are in End-time
-order. Entries with data take several lines (4 dwords per line) and are followed by a blank line.
+One entry per transaction, printed once its last data beat has arrived, so an entry with several
+beats can come after a line with a later Time. Entries with data take several lines (4 dwords per
+line) and are followed by a blank line.
 Example (values made up):
 
 ```
-Link       Start(ns)         End(ns) Dir         Type        Tag  Cmd/Status        Address         Bytes Beats P VC   CrdLeft           Lat(ns)  Data (hex)
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-A0           150.000         150.000 TL-A->AppA  CreditInit       Req +2                                        0 pool Req:2
-A0           150.000         150.000 TL-A->AppA  CreditInit       Dat +2                                        0 pool Dat:2
-A0           200.000         200.000 AppA->TL-A  Request     01a  READ              000000000001000    64     - 0 pool Req:1
-A0           210.000         220.000 AppA->TL-A  Request     01b  WRITE             000000000002000   128     2 0 pool Req:0 Dat:0                (D0) 03020100 07060504 0b0a0908 0f0e0d0c  be=ffff
-                                                                                                                                                       13121110 17161514 1b1a1918 1f1e1d1c  be=ffff
-                                                                                                                                                       23222120 27262524 2b2a2928 2f2e2d2c  be=ffff
-                                                                                                                                                       33323130 37363534 3b3a3938 3f3e3d3c  be=ffff
-                                                                                                                                                  (D1) 43424140 47464544 4b4a4948 4f4e4d4c  be=ffff
-                                                                                                                                                       ...  (3 more rows)
+Link        Time(ns) Dir         Type        Tag  Cmd/Status        Address         Bytes Beats P VC   CrdLeft           Lat(ns)  Data (hex)
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+A0           150.000 TL-A->AppA  CreditInit       Req +2                                        0 pool Req:2
+A0           150.000 TL-A->AppA  CreditInit       Dat +2                                        0 pool Dat:2
+A0           200.000 AppA->TL-A  Request     01a  READ              000000000001000    64     - 0 pool Req:1
+A0           210.000 AppA->TL-A  Request     01b  WRITE             000000000002000   128     2 0 pool Req:0 Dat:0                (D0) 03020100 07060504 0b0a0908 0f0e0d0c  be=ffff
+                                                                                                                                       13121110 17161514 1b1a1918 1f1e1d1c  be=ffff
+                                                                                                                                       23222120 27262524 2b2a2928 2f2e2d2c  be=ffff
+                                                                                                                                       33323130 37363534 3b3a3938 3f3e3d3c  be=ffff
+                                                                                                                                  (D1) 43424140 47464544 4b4a4948 4f4e4d4c  be=ffff
+                                                                                                                                       ...  (3 more rows)
 
-A0           230.000         230.000 TL-A->AppA  CreditRet        Req +1                                        0 pool Req:1
-A0           320.000         320.000 TL-A->AppA  RdRsp       01a  OKAY (READ)       000000000001000    64     1 0 pool RdRsp:0           120.000  (D0) 00000000 00000000 00000000 00000000
-                                                                                                                                                       ...  (3 more rows)
+A0           230.000 TL-A->AppA  CreditRet        Req +1                                        0 pool Req:1
+A0           320.000 TL-A->AppA  RdRsp       01a  OKAY (READ)       000000000001000    64     1 0 pool RdRsp:0           120.000  (D0) 00000000 00000000 00000000 00000000
+                                                                                                                                       ...  (3 more rows)
 
-A0           330.000         330.000 AppA->TL-A  CreditRet        RdRsp +1                                      0 pool RdRsp:1
-A0           400.000         400.000 TL-A->AppA  WrRsp       01b  OKAY (WRITE)      000000000002000   128     - 0 pool WrRsp:0           190.000
+A0           330.000 AppA->TL-A  CreditRet        RdRsp +1                                      0 pool RdRsp:1
+A0           400.000 TL-A->AppA  WrRsp       01b  OKAY (WRITE)      000000000002000   128     - 0 pool WrRsp:0           190.000
 ```
 
 #### Columns
@@ -237,7 +238,7 @@ A0           400.000         400.000 TL-A->AppA  WrRsp       01b  OKAY (WRITE)  
 | Column | Meaning |
 |---|---|
 | `Link` | link the transaction was seen on: `A0`, `A1`, `B0`, `B1` (table above) |
-| `Start(ns)` / `End(ns)` | time of the first and the last beat, in ns. Same value for single-beat entries |
+| `Time(ns)` | time of the transaction in ns: the cycle of the Request (UPLI is parallel, so all request fields are sent in one cycle) or of the first beat of a response. Write data starts in the Request's cycle and follows one beat per cycle |
 | `Dir` | sender → receiver: `AppA`, `AppB` = application agents, `TL-A`, `TL-B` = transaction layers |
 | `Type` | `Request` = Request plus all its OrigData (write data) beats; `WrRsp` = write response; `RdRsp` = read response with all its data beats; `CreditInit` = initial credits (sent before `*CreditInitDone`); `CreditRet` = credits given back after the receiver took a beat |
 | `Tag` | request tag, hex. A response carries the tag of its request |
@@ -248,7 +249,7 @@ A0           400.000         400.000 TL-A->AppA  WrRsp       01b  OKAY (WRITE)  
 | `P` | UPLI port number. Always `0` today: the VIP supports a single port (X4_1) only |
 | `VC` | which credit the transaction used: `pool` = shared pool credit, `vc<n>` = credit of virtual channel *n*. Always `pool` today, because the initial credits are pool credits |
 | `CrdLeft` | credits the **sender** has left after this transaction, per channel: `Req` = request credits, `Dat` = OrigData credits, `WrRsp`, `RdRsp`. On a credit line: the balance after the new credits were added |
-| `Lat(ns)` | responses only: time from the request's Start to the response's End, on this link |
+| `Lat(ns)` | responses only: time from the Request to the response's last beat, on this link |
 | `Data (hex)` | the data, 4 dwords per line, DW0 (lowest address) first. `(D0)` marks the first line of beat 0; a 64-byte beat takes 4 lines. Write data lines end with `be=` and the 16 byte enables of the 16 bytes on that line (bit 0 = first byte) |
 
 #### Credits

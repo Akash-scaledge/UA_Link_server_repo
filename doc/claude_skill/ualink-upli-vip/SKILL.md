@@ -186,7 +186,7 @@ Known limitations:
 - Transaction log (always on): every run writes `sim/upli_A2B.log` (links A0, B1) and `sim/upli_B2A.log`
   (B0, A1); `ualink_upli_txn_logger` on each link's originator `orig_mon_ap`, built by the basic env.
   PCIe-VIP style: one entry per transaction (Request + write data, WrRsp, RdRsp + beats), wide columns
-  (start/end ns, Dir, Type, Tag, Cmd/Status, Address, Bytes, Beats, P, VC, CrdLeft, Lat), data as
+  (Time ns = Request / first beat, single column since UPLI is parallel; Dir, Type, Tag, Cmd/Status, Address, Bytes, Beats, P, VC, CrdLeft, Lat), data as
   4-dword rows, `**` problem lines, HOW TO READ at top, summary per link at the end. README §4 documents it.
   `*_common` runs in driver and monitor copies: only the copy with `mon_ap_en = 1` (monitor) writes the AP.
 - Debugging a stuck transaction: logs print one line per hop (`UPLI_COMP_RX`, `TL_P2P`,

@@ -2,7 +2,7 @@
 `define UALINK_UPLI_TXN_LOGGER_SV
 
 // ----------------------------------------------------------------------------
-// [upli-trace] UPLI transaction log
+// [upli-trace] UPLI transaction log   [upli-trace-time] single Time column
 //
 //   ualink_upli_txn_logger is a passive subscriber for ONE link. Connect it to
 //   the link's originator monitor (orig_monitor.orig_mon_ap): that monitor sees
@@ -65,7 +65,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
   protected realtime wr_lat_min, wr_lat_max, wr_lat_sum;  protected int wr_lat_n;
 
   // column layout (prefix of every entry; Data starts after it)
-  localparam string FMT = "%-4s %15s %15s %-11s %-11s %-4s %-17s %-15s %5s %5s %1s %-4s %-13s %11s  ";
+  localparam string FMT = "%-4s %15s %-11s %-11s %-4s %-17s %-15s %5s %5s %1s %-4s %-13s %11s  ";
 
   function new(string name = "ualink_upli_txn_logger", uvm_component parent = null);
     super.new(name, parent);
@@ -123,11 +123,14 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     $fdisplay(f, "#   upli_B2A.log : requests made by accelerator B (links B0, A1) and A's responses to them");
     $fdisplay(f, "#   A request is logged once per link it crosses, with the same Tag: A's Read shows on A0");
     $fdisplay(f, "#   (AppA->TL-A), then on B1 (TL-B->AppB); its RdRsp shows on B1 first, then on A0.");
-    $fdisplay(f, "#   One entry = one transaction. It is printed when it is complete (End time), so entries");
-    $fdisplay(f, "#   are in End-time order. A blank line follows every entry that has data or a problem.");
+    $fdisplay(f, "#   One entry = one transaction. It is printed once its last data beat has arrived, so an");
+    $fdisplay(f, "#   entry with several beats can come after a line with a later Time. A blank line follows");
+    $fdisplay(f, "#   every entry that has data or a problem.");
     $fdisplay(f, "#");
     $fdisplay(f, "#   Link      link the transaction was seen on (list below)");
-    $fdisplay(f, "#   Start/End time in ns of the first and the last beat");
+    $fdisplay(f, "#   Time      time in ns of the transaction: the Request (all its fields are sent in one");
+    $fdisplay(f, "#             cycle, UPLI is parallel) or the first beat of a response. Write data beats");
+    $fdisplay(f, "#             start in the Request's cycle and follow back to back, one per cycle.");
     $fdisplay(f, "#   Dir       sender->receiver, e.g. AppA->TL-A");
     $fdisplay(f, "#   Type      Request    : Request + all its OrigData (write data) beats");
     $fdisplay(f, "#             WrRsp      : write response");
@@ -145,7 +148,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     $fdisplay(f, "#   CrdLeft   credits the SENDER has left after this transaction, per channel:");
     $fdisplay(f, "#             Req = request, Dat = write data (OrigData), WrRsp, RdRsp. On credit lines it");
     $fdisplay(f, "#             is the balance after the credits were added. A 0 that stays 0 = stalled.");
-    $fdisplay(f, "#   Lat(ns)   responses: time from the request's Start to the response's End, on this link");
+    $fdisplay(f, "#   Lat(ns)   responses: time from the Request to the response's last beat, on this link");
     $fdisplay(f, "#   Data      hex, 4 dwords per row, DW0 (lowest address) first. (D0) = beat 0. A 64-byte");
     $fdisplay(f, "#             beat takes 4 rows. Write data rows end with be=<byte enables of that row>.");
     $fdisplay(f, "#   ** ...    a problem with the entry above it. Find them all: grep -F '**' upli_*.log");
@@ -161,7 +164,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     string h;
     if (hdr_done.exists(file_name)) return;
     hdr_done[file_name] = 1;
-    h = $sformatf(FMT, "Link", "Start(ns)", "End(ns)", "Dir", "Type", "Tag", "Cmd/Status", "Address",
+    h = $sformatf(FMT, "Link", "Time(ns)", "Dir", "Type", "Tag", "Cmd/Status", "Address",
                   "Bytes", "Beats", "P", "VC", "CrdLeft", "Lat(ns)");
     $fdisplay(fd, "");
     $fdisplay(fd, "%sData (hex)", h);
@@ -252,7 +255,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     int    rows, per;
     if (fd == 0) return;
     header();
-    pre  = $sformatf(FMT, link_name, ns(t0), ns(t1), dir, typ, tag, cmd, addr, bytes, beats, port,
+    pre  = $sformatf(FMT, link_name, ns(t0), dir, typ, tag, cmd, addr, bytes, beats, port,
                      vc, crd, lat);
     per  = `UPLI_MAX_ORIG_DATA_WIDTH / 128;      // rows of 4 dwords per beat
     rows = (dr == null) ? 0 : dr.data.size() * per;
