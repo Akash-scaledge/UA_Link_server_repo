@@ -1,6 +1,6 @@
 ---
 name: ualink-upli-vip
-description: Project context for the UALink UPLI UVM VIP (git-scaledge/UALINK). Use whenever working on this VIP — its agents, TL env, A<->B peer-to-peer testbench, tests, Makefile, waveforms, or next tasks.
+description: Project context for the UALink UPLI UVM VIP (git-scaledge/UALINK). Use whenever working on this VIP — its agents, TL env, A-to-B peer-to-peer testbench, tests, Makefile, waveforms, or next tasks.
 ---
 
 # UALink UPLI VIP — project guide
