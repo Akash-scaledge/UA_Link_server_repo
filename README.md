@@ -187,33 +187,143 @@ make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=upli_wr_test ITER
 Recompile (`clean comp`) after changing any `.sv` file. Waveform defines are compile-time, so
 `fsdb` / `vpd` / `vcd` always recompile.
 
-### Transaction log <!-- [upli-trace] -->
+### Transaction log <!-- [upli-trace] [upli-trace-doc] -->
 
-`make run UVM_TEST=<test> TRACE=1` (or `+UPLI_TRACE` on `simv`) writes two files in `sim/`:
+A text log of every UPLI beat and credit update, so you can follow traffic without waveforms.
 
-| File | Links | Traffic |
+#### Turning it on
+
+```bash
+make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=upli_credit_return_test TRACE=1
+make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=upli_credit_return_test TRACE=2   # + data
+```
+
+`TRACE=1` passes `+UPLI_TRACE` to `simv`; `TRACE=2` passes `+UPLI_TRACE_VERBOSE`, which also prints
+the data (and byte enables for write data) of every beat. Running `simv` by hand, add the plusarg
+yourself. No recompile is needed to switch it on or off. Without the plusarg no logger is built.
+
+#### Where it is written
+
+Two files in the `sim/` folder (overwritten by each run; `make clean` deletes them):
+
+| File | Links in it | What you see |
 |---|---|---|
-| `upli_A2B.log` | A0 (A app → TL-A), B1 (TL-B → B app) | A's requests, and B's responses to them |
-| `upli_B2A.log` | B0 (B app → TL-B), A1 (TL-A → A app) | B's requests, and A's responses to them |
+| `upli_A2B.log` | A0 (A app originator → TL-A completer), B1 (TL-B originator → B app completer) | requests made by accelerator **A**, and B's responses to them |
+| `upli_B2A.log` | B0 (B app originator → TL-B completer), A1 (TL-A originator → A app completer) | requests made by accelerator **B**, and A's responses to them |
 
-One line per Request, OrigData beat, WrRsp, RdRsp beat and credit update, fixed-width columns:
-`TIME LINK CHAN P VC TAG CMD/STATUS ADDR SIZE BEAT INFO`. Responses are paired with their
-request by tag (`lat=`, `req@`); `crd=` is the sender's credit balance after the beat.
-Problems are flagged with `!`, e.g. `!NO_CREDIT`, `!DUP_TAG`, `!NO_REQUEST`, `!LAST_EARLY`.
-Each link ends with a summary: requests per command, beats, read / write latency
-(min / avg / max), tags still outstanding, credits left. `TRACE=2` (`+UPLI_TRACE_VERBOSE`)
-adds each beat's data and byte enables. Useful commands:
+A request is logged once per link it crosses, with the same tag. A's Read appears first on **A0**,
+then on **B1**; B's RdRsp appears first on **B1**, then on **A0**. Lines are in time order.
+Each file starts with a HOW TO READ block and the list of links in it.
+
+#### Columns
+
+Example (times in the default `$timeformat`, i.e. ps with `-timescale=1ns/1ps`):
+
+```
+#         TIME  LINK CHAN        P VC    TAG  CMD/STATUS     ADDR             SIZE BEAT   INFO
+       1250000  A0   REQ         0 pool  01a  READ           000000000001000    64 -      crd=1 src=0 dst=1
+       1250000  A0   CRD:REQ     0 pool                                                   +1 crd=2
+       1310000  A0   RDRSP       0 pool  01a  OKAY                                 0/1    crd=0 last lat=60000 req@1250000 (READ)
+```
+
+| Column | Meaning |
+|---|---|
+| `TIME` | simulation time of the clock edge the beat was sampled on (in `$timeformat` units) |
+| `LINK` | link the beat was seen on: `A0`, `A1`, `B0`, `B1` (see the table above) |
+| `CHAN` | UPLI channel of the line (see below) |
+| `P` | UPLI port number (`ReqPortID`, `OrigDataPortID`, ... or the credit port). Always `0` today: the VIP runs X4_1 (one port) only |
+| `VC` | which credit the beat uses: `pool` = shared pool credit (`*Pool`=1), `vc<n>` = credit of virtual channel *n*. Always `pool` today, because the initial credits are pool credits |
+| `TAG` | request tag in hex (`ReqTag`, `WrRspTag`, `RdRspTag`). ODATA lines show the tag of the Write the beat belongs to |
+| `CMD/STATUS` | REQ: command (`READ`, `WRITE`, `WRITE_FULL`, `WRITE_MESSAGE`, `ATOMIC_RETURN`, `ATOMIC_NO_RETURN`, else `CMD_0x..`). WRRSP / RDRSP: status (`OKAY`, else `STATUS_0x..`) |
+| `ADDR` | request address, hex (REQ only) |
+| `SIZE` | request size in bytes = (`ReqLen`+1) × 4 (REQ only) |
+| `BEAT` | REQ: number of OrigData beats that follow (`-` for no data). ODATA / RDRSP: `offset/total`, e.g. `1/2` = second of two beats. WRRSP: `1` |
+| `INFO` | everything else about the line (see below) |
+
+**CHAN values**
+
+| CHAN | Channel | Direction |
+|---|---|---|
+| `REQ` | Request | originator → completer |
+| `ODATA` | Originator data (write data), one line per beat | originator → completer |
+| `WRRSP` | Write response | completer → originator |
+| `RDRSP` | Read response data, one line per beat | completer → originator |
+| `CRD:REQ` | Request credits, given by the completer to the originator | completer → originator |
+| `CRD:ODATA` | OrigData credits, given by the completer to the originator | completer → originator |
+| `CRD:WRRSP` | WrRsp credits, given by the originator to the completer | originator → completer |
+| `CRD:RDRSP` | RdRsp credits, given by the originator to the completer | originator → completer |
+
+**INFO on traffic lines**
+
+| Text | Meaning |
+|---|---|
+| `crd=n` | credits the **sender** of this beat has left for this channel / port / VC after the beat used one. Every REQ, ODATA beat, WRRSP and RDRSP beat uses one credit |
+| `last` | `*Last` is set: last beat of the burst |
+| `src=x dst=y` | (REQ) source and destination physical accelerator IDs |
+| `asi=x` | (REQ) address space identifier, shown when not 0 |
+| `lat=t` | (WRRSP, last RDRSP beat) response latency: time from the request to this response on this link |
+| `req@t (CMD)` | when the matching request was seen on this link, and its command |
+
+**INFO on credit lines (`CRD:...`)**
+
+`+1 crd=2` means: this cycle the receiver gave **1** credit back for that channel (port `P`, `VC`),
+and the sender now holds **2** unused credits. The first credit lines of a link are the initial
+credits sent after the handshake; later ones are credit returns (one per beat received).
+`crd=` goes down by one on every beat and up on every credit line, so a channel whose `crd=` stays
+at 0 has stopped getting credits back and is stalled.
+
+#### Flags
+
+Anything starting with `!` in INFO is a problem. `grep '!' upli_*.log` lists them all.
+
+| Flag | Meaning |
+|---|---|
+| `!NO_CREDIT` | beat sent while the sender had no credit left (`crd=` negative) |
+| `!DUP_TAG` | request uses a tag that is still waiting for its response |
+| `!NO_REQUEST` | response whose tag matches no outstanding request on this link |
+| `!WRRSP_FOR_READ` / `!RDRSP_FOR_WRITE` | response type does not fit the request (Read / AtomicR get RdRsp, everything else WrRsp) |
+| `!BEATS n of m` | read response ended after *n* beats, `RdRspNumBeats` said *m* |
+| `!LAST_EARLY` | write data `Last` came before all beats of `ReqNumBeats` |
+| `!NO_LAST` | all write beats arrived but the last had no `Last` |
+| `!DATA_ERROR` | `OrigDataError` / `RdRspDataError` set |
+
+#### Summary
+
+When the test ends, each link adds a summary (example):
+
+```
+# ==== Summary: link A0 (A app orig  -> TL-A comp) ====
+#   Requests     : READ=16 WRITE=16
+#   OrigData     : 32 beats
+#   WrRsp        : 16
+#   RdRsp        : 16 (16 beats)
+#   Credit updates: 70
+#   Read  latency: min ...  avg ...  max ...  (16)
+#   Write latency: min ...  avg ...  max ...  (16)
+#   Outstanding  : none
+#   Credits left : [ODATA p0 pool]=2 [RDRSP p0 pool]=1 [REQ p0 pool]=2 [WRRSP p0 pool]=1
+```
+
+`Outstanding` lists requests that never got a response (tag, command, time sent): in a hang, start
+there. `Credits left` is each sender's final balance; after a clean test it equals the initial
+credits. If anything was wrong, the main sim log also gets a `UPLI_TRACE` line for that link.
+
+#### Useful commands
 
 ```bash
 grep ' A0 ' upli_A2B.log                # one link
 grep -v CRD: upli_A2B.log               # traffic only, no credit lines
 grep ' 01a ' upli_*.log                 # follow tag 0x01a through every hop
 grep '!' upli_*.log                     # every flagged problem
+grep -A12 'Summary' upli_*.log          # the summaries
 ```
 
-The loggers (`ualink_upli_env/ualink_upli_txn_logger.sv`) are passive `uvm_subscriber`s on
-each link's originator monitor (`orig_mon_ap`), built by `ualink_upli_basic_env` only when
-`+UPLI_TRACE` is given.
+#### How it is built
+
+`ualink_upli_env/ualink_upli_txn_logger.sv` is a passive `uvm_subscriber`. `ualink_upli_basic_env`
+creates four of them (`trace_a0`, `trace_a1`, `trace_b0`, `trace_b1`) when `+UPLI_TRACE` is given and
+connects each to its link's originator monitor (`orig_monitor.orig_mon_ap`), which samples all
+eight channels of the link. No driver or monitor behaviour changes.
 
 ### Viewing waveforms
 
