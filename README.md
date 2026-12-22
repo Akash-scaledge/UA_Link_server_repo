@@ -347,18 +347,72 @@ creates four of them (`trace_a0`, `trace_a1`, `trace_b0`, `trace_b1`) and connec
 originator monitor (`orig_monitor.orig_mon_ap`), which samples all eight channels of the link.
 No driver or monitor behaviour changes.
 
-### Viewing waveforms
+### Viewing waveforms <!-- [wave-guide] -->
+
+From the repo root:
 
 ```bash
+make -C tests/tb_ualink_upli_back_to_back_sys/sim fsdb UVM_TEST=upli_p2p_test
 cd tests/tb_ualink_upli_back_to_back_sys/sim
 verdi -ssf upli.fsdb -dbdir simv.daidir &     # after make fsdb
 dve -vpd upli.vpd &                           # after make vpd
 ```
 
-Useful signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` —
-`orig_clk_req`, `comp_clk_ack`, `comp_clk_req`, `orig_clk_ack`, `req_credit_vld`,
-`req_credit_init_done`, `req_valid`, `req_cmd`, `req_tag`, `orig_data_vld`, `orig_data_offset`,
-`orig_data_last`. The same names under `upli_completer_interface[0]` show the TL side.
+`upli_p2p_test` is the easiest to read: one Read (`req_cmd` 0x03) and one 2-beat Write
+(`req_cmd` 0x28) go from A to B, and the responses come back.
+
+#### Which interface to open
+
+All are under `ualink_upli_top`:
+
+| Link | Interface | Originator → Completer | What you see |
+|---|---|---|---|
+| **A0** | `upli_if.upli_orignator_interface[0]` | A app → TL-A | A's requests leaving, and their responses. **Start here** |
+| **B1** | `upli_if_b.upli_orignator_interface[1]` | TL-B → B app | A's requests reaching B, and B's responses |
+| B0 | `upli_if_b.upli_orignator_interface[0]` | B app → TL-B | B's requests leaving, and their responses |
+| A1 | `upli_if.upli_orignator_interface[1]` | TL-A → A app | B's requests reaching A, and A's responses |
+
+"orignator" is how the code spells it. `upli_completer_interface[n]` is wired to
+`upli_orignator_interface[n]` and carries the same signals, so one of the two is enough.
+In `upli_p2p_test` only A sends requests, so B0 and A1 show the handshake and
+`*_credit_init_done` but no credits, requests or responses.
+
+#### Signal directions
+
+The same on every link:
+
+| Group | Main signals | Direction |
+|---|---|---|
+| Clock and reset | `upli_clk`, `upli_resetn` | from the top |
+| Handshake | `orig_clk_req`, `orig_clk_ack` | Originator → Completer |
+| Handshake | `comp_clk_req`, `comp_clk_ack` | Completer → Originator |
+| Request | `req_valid`, `req_cmd`, `req_addr`, `req_tag` | Originator → Completer |
+| Write data | `orig_data_vld`, `orig_data`, `orig_data_byte_en`, `orig_data_offset`, `orig_data_last` | Originator → Completer |
+| Write response | `wr_rsp_vld`, `wr_rsp_tag`, `wr_rsp_status` | Completer → Originator |
+| Read response | `rd_rsp_vld`, `rd_rsp_data`, `rd_rsp_tag`, `rd_rsp_status`, `rd_rsp_last` | Completer → Originator |
+| Request and write data credits | `req_credit_*`, `orig_data_credit_*` | Completer → Originator |
+| Response credits | `wr_rsp_credit_*`, `rd_rsp_credit_*` | Originator → Completer |
+
+Credits flow against their channel: the receiver of the beats gives them to the sender.
+
+#### Order to follow
+
+1. `upli_resetn` goes high.
+2. Handshake: `orig_clk_req` and `comp_clk_req`, then `comp_clk_ack` and `orig_clk_ack`.
+3. Initial credits: `*_credit_vld`, then `*_credit_init_done` goes high and stays high.
+4. `req_valid`. For a Write, `orig_data_vld` goes high in the same clock.
+5. `rd_rsp_vld` for a Read, `wr_rsp_vld` for a Write. Use the tag to match a response to its request.
+6. `*_credit_vld` pulses again as each receiver gives its credits back.
+
+To follow one request from A to B and back, look for its tag on A0 (`req_tag`), B1 (`req_tag`),
+B1 (`rd_rsp_tag` / `wr_rsp_tag`), then A0 (`rd_rsp_tag` / `wr_rsp_tag`).
+
+#### Reading tips
+
+- Count clocks, not pulses: `req_valid` stays high when two requests are sent back to back, and each
+  clock with it high is one request. The same goes for every `*_vld` signal.
+- Signals change 1 ns after the clock edge and are sampled at the next one, so the transaction log
+  shows a beat 9 ns after it appears in the waveform (wave 166 ns, log 175 ns).
 
 ---
 
