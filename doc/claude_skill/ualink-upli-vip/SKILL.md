@@ -101,6 +101,9 @@ Key fields: `max_number_of_pool_request_cmd_credit[port]`, `max_number_of_pool_o
    after reset; both sides connect independently; nothing moves until all four are high; held until reset.
 3. Initial credits on **port 0, pool only**, up to 4 per cycle (`*Num` = value+1), then
    `*CreditInitDone[0]` held high. Completer: Req + OrigData. Originator: WrRsp + RdRsp.
+   Senders wait (`[credit-init]`, spec 2.6 p45): per port/channel, `*CreditInitDone` high for
+   `cfg.credit_init_done_cycles` (2) clocks in a row (`update_credit_init()`), then ignored until reset.
+   Read needs Req; Write/Atomic Req + OrigData. `cfg.wait_credit_init_done = 0` = negative tests only.
 4. Originator sends a request only with credits: Read = 1 Req credit; Write/Atomic = 1 Req +
    `ReqNumBeats+1` OrigData credits (`check_credit_to_send_req()`).
 5. OrigData: beat 0 in the same cycle as `ReqVld`, then back to back, `OrigDataOffset` 0..3,
@@ -110,7 +113,7 @@ Key fields: `max_number_of_pool_request_cmd_credit[port]`, `max_number_of_pool_o
    bytes/64 beats (1..4); everything else → WrRsp; status OKAY; tag echoed; src/dst IDs swapped.
 7. Credit return (`[credit-ret]`): after the initial credits, a completer gives back 1 Req credit per
    Request and 1 OrigData credit per beat received; an originator gives back 1 WrRsp credit per WrRsp
-   and 1 RdRsp credit per beat. Same port, same Pool/VC as used, up to 4 per port per cycle, as soon
+   and 1 RdRsp credit per beat. Same port, same Pool bit and VC as the beat (also Pool credits, `credit_ret_entry()`), up to 4 per port per cycle, as soon
    as the beat is seen (`track_consumed_credits()` queues, `drive_*_credits()` returns via
    `next_credit_return()` in `ualink_upli_common`). `cfg.credit_return = 0` turns it off.
 8. Memory model (`[mem-model]`): `src/ualink_upli_mem_model.sv`, `bit [7:0] mem[bit [63:0]]`, one per
@@ -157,6 +160,7 @@ Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `up
 | `upli_p2p_test` | A's Read+Write reach B's app; RdRsp (1 beat) + WrRsp return to A with matching tags |
 | `upli_credit_return_test` | 16 Reads + 16 Writes A→B→A on 2 Req / 2 OrigData / 1 WrRsp / 1 RdRsp credits per link (`+NUM_PAIRS=<n>`) |
 | `upli_sb_rand_test` | random overlapping Writes/Reads (partial BE, 1..4 beats, many outstanding, unique tags) checked by the scoreboard (`+NUM_TXNS=<n>`, default 64). `+SB_CORRUPT=1` pokes B's memory: run must FAIL with `UPLI_SB` errors (scoreboard self-test). Seq: `upli_sb_rand_seq` |
+| `upli_credit_init_test` | `upli_sb_rand_test` traffic with random VCs; `upli_credit_init_checker` on links A0/B1 (signals only): no beat before `*CreditInitDone` was high 2 clocks, Pool credits returned with the beat's VC. `+NO_INIT_WAIT=1` must FAIL with `UPLI_CREDIT_INIT` errors (self-test) |
 | `upli_mem_wr_rd_test` | write then read back through B's memory, every byte checked; partial-BE overwrites; unwritten block reads fill; peeks B's memory (`+NUM_PAIRS=<n>`, default 8). Seqs: `upli_mem_wr_seq` / `upli_mem_rd_seq` (chosen addr) |
 
 New test = sequence (`uvm_sequence #(ualink_upli_orignator_transaction)`, `randomize() with {...}`),

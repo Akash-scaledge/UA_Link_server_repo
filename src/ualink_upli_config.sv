@@ -25,6 +25,12 @@ class ualink_upli_config extends uvm_object;
   // [credit-ret] give a credit back for every beat received: Request/OrigData on a
   //              completer, WrRsp/RdRsp on an originator. 0 = initial credits only.
   bit credit_return = 1;
+  // [credit-init] a sender waits, per port and channel, until *CreditInitDone was high
+  //               for credit_init_done_cycles clocks in a row (spec 2.6: more than 1).
+  //               wait_credit_init_done = 0 sends as soon as a credit arrives (NOT
+  //               allowed by the spec; only for negative tests).
+  bit wait_credit_init_done = 1;
+  int unsigned credit_init_done_cycles = 2;
   // [mem-model] byte-addressed memory behind this completer. With auto_response
   //             = 1, Writes are stored here and Reads are answered from here.
   //             Tests / scoreboards can peek: cfg.mem.read_byte(addr, written)
@@ -165,6 +171,8 @@ function void ualink_upli_config::do_copy(uvm_object rhs);
   is_active = cfg_rhs.is_active;
   bifurgation_mode = cfg_rhs.bifurgation_mode;
   send_credit_auto = cfg_rhs.send_credit_auto;
+  wait_credit_init_done = cfg_rhs.wait_credit_init_done;       // [credit-init]
+  credit_init_done_cycles = cfg_rhs.credit_init_done_cycles;
   max_number_of_pool_request_cmd_credit = cfg_rhs.max_number_of_pool_request_cmd_credit;
   max_number_of_pool_orig_data_credit = cfg_rhs.max_number_of_pool_orig_data_credit;
   max_number_of_pool_wr_rsp_credit = cfg_rhs.max_number_of_pool_wr_rsp_credit;
@@ -347,6 +355,13 @@ function string ualink_upli_config::convert2string();
 endfunction: convert2string
 
 function bit ualink_upli_config::is_valid();
+
+  // [credit-init] spec 2.6: "a number of cycles greater than 1"
+  if (wait_credit_init_done && (credit_init_done_cycles < 2)) begin
+    `uvm_error($sformatf("%0s | is_valid CFG", get_full_name()),
+               $sformatf("credit_init_done_cycles=%0d, must be 2 or more (spec 2.6)", credit_init_done_cycles));
+    return 0;
+  end
 
   // ============================================================
   // Request Channel

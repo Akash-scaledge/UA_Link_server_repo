@@ -45,15 +45,40 @@ class ualink_upli_common;
   // Array to store status that initial pool credit for port finished for read response channel
   bit [`UPLI_MAX_REQ_CREDIT_INIT_DONE_WIDTH-1:0] upli_rd_rsp_channel_credit_init_done;
 
+  // [credit-init] Sender side of spec 2.6, per channel and per port: *_init_complete[p]
+  //   goes to 1 once *CreditInitDone[p] was high for cfg.credit_init_done_cycles
+  //   clocks in a row, and then stays 1 until reset (the signal is ignored).
+  //   *_init_cnt = how many clocks in a row it has been high so far.
+  bit [3:0] upli_req_channel_credit_init_complete;
+  bit [3:0] upli_orig_data_channel_credit_init_complete;
+  bit [3:0] upli_wr_rsp_channel_credit_init_complete;
+  bit [3:0] upli_rd_rsp_channel_credit_init_complete;
+  int       upli_req_channel_credit_init_cnt[4];
+  int       upli_orig_data_channel_credit_init_cnt[4];
+  int       upli_wr_rsp_channel_credit_init_cnt[4];
+  int       upli_rd_rsp_channel_credit_init_cnt[4];
+
+  // [credit-init] One clock of the rule above for one channel.
+  extern virtual function void update_credit_init(bit [3:0] init_done, ref int cnt[4], ref bit [3:0] complete);
+
+  // [credit-init] 1 = a sender may use this port of the channel whose
+  //               *_init_complete is given (always 1 with cfg.wait_credit_init_done = 0).
+  extern virtual function bit credit_init_ok(bit [3:0] complete, bit [1:0] port_id);
+
   bit is_orig_if_handshake_done;
 
   bit is_comp_if_handshake_done;
 
-  // [credit-ret] Takes up to 4 credits of one kind (Pool, or one VC) from the
-  //              front of a port's return queue for one cycle of a credit bus.
-  //              Queue entries: -1 = Pool credit, 0..3 = VC credit.
+  // [credit-ret] Takes up to 4 credits of one kind (same Pool bit and same VC) from
+  //              the front of a port's return queue for one cycle of a credit bus.
+  //              Queue entries come from credit_ret_entry().
   extern virtual function void next_credit_return(ref int q[$], output bit vld, output bit pool,
                                                   output bit [1:0] vc, output bit [1:0] num);
+
+  // [credit-init] Return queue entry for a received beat: its Pool bit and its VC,
+  //               both played back with the credit (spec 2.6). 0..3 = VC credit of
+  //               VC 0..3, 4..7 = Pool credit used by a beat on VC 0..3.
+  extern virtual function int credit_ret_entry(bit pool, bit [1:0] vc);
 
   /**
    * CONSTRUCTURE
@@ -102,6 +127,17 @@ task ualink_upli_common::update_on_reset();
   upli_orig_data_channel_credit_init_done = 0;
   upli_wr_rsp_channel_credit_init_done = 0;
   upli_rd_rsp_channel_credit_init_done = 0;
+  // [credit-init] wait for *CreditInitDone again after every reset
+  upli_req_channel_credit_init_complete = 0;
+  upli_orig_data_channel_credit_init_complete = 0;
+  upli_wr_rsp_channel_credit_init_complete = 0;
+  upli_rd_rsp_channel_credit_init_complete = 0;
+  for (int port_id = 0; port_id < 4; port_id++) begin
+    upli_req_channel_credit_init_cnt[port_id] = 0;
+    upli_orig_data_channel_credit_init_cnt[port_id] = 0;
+    upli_wr_rsp_channel_credit_init_cnt[port_id] = 0;
+    upli_rd_rsp_channel_credit_init_cnt[port_id] = 0;
+  end
   is_orig_if_handshake_done = 0;
   is_comp_if_handshake_done = 0;
 
@@ -124,9 +160,33 @@ function void ualink_upli_common::next_credit_return(ref int q[$], output bit vl
   while ((n < 4) && (n < q.size()) && (q[n] == kind)) n++;
   repeat (n) void'(q.pop_front());
   vld  = 1'b1;
-  pool = (kind < 0);
-  vc   = (kind < 0) ? 2'd0 : kind[1:0];
+  pool = kind[2];      // [credit-init] Pool bit and VC of the beats, see credit_ret_entry()
+  vc   = kind[1:0];
   num  = n - 1;
 endfunction: next_credit_return
+
+// ===============================================
+function int ualink_upli_common::credit_ret_entry(bit pool, bit [1:0] vc);
+  return int'({pool, vc});
+endfunction: credit_ret_entry
+
+// ===============================================
+// [credit-init] A pulse shorter than cfg.credit_init_done_cycles restarts the
+// count, so a glitch cannot end the initial credit release early (spec 2.6).
+function void ualink_upli_common::update_credit_init(bit [3:0] init_done, ref int cnt[4], ref bit [3:0] complete);
+  int need;
+  need = (cfg.credit_init_done_cycles < 2) ? 2 : cfg.credit_init_done_cycles;   // spec: more than 1
+  for (int p = 0; p < 4; p++) begin
+    if (complete[p]) continue;                 // no longer monitored
+    if (init_done[p]) cnt[p] = cnt[p] + 1;
+    else              cnt[p] = 0;
+    if (cnt[p] >= need) complete[p] = 1'b1;
+  end
+endfunction: update_credit_init
+
+// ===============================================
+function bit ualink_upli_common::credit_init_ok(bit [3:0] complete, bit [1:0] port_id);
+  return (!cfg.wait_credit_init_done) || complete[port_id];
+endfunction: credit_init_ok
 
 `endif // UALINK_UPLI_COMMON_SV
