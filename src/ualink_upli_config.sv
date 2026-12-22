@@ -31,6 +31,15 @@ class ualink_upli_config extends uvm_object;
   //               allowed by the spec; only for negative tests).
   bit wait_credit_init_done = 1;
   int unsigned credit_init_done_cycles = 2;
+  // [parity] check the parity of everything this agent receives (spec 2.7, 3.1).
+  //          0 = off, e.g. for a peer that does not drive parity.
+  bit parity_check = 1;
+  // [parity] a UPLI Control Error puts this agent in Drop Mode until reset (spec
+  //          3.1.3). 0 = the error is only reported and the beat is still used.
+  bit parity_drop_mode = 1;
+  // [parity] error injection, sender side: n = invert this parity signal on the n-th
+  //          beat (or credit release) sent from now on, once. 0 = no injection.
+  int unsigned parity_err_inj[UPLI_PAR_NUM];
   // [mem-model] byte-addressed memory behind this completer. With auto_response
   //             = 1, Writes are stored here and Reads are answered from here.
   //             Tests / scoreboards can peek: cfg.mem.read_byte(addr, written)
@@ -173,6 +182,9 @@ function void ualink_upli_config::do_copy(uvm_object rhs);
   send_credit_auto = cfg_rhs.send_credit_auto;
   wait_credit_init_done = cfg_rhs.wait_credit_init_done;       // [credit-init]
   credit_init_done_cycles = cfg_rhs.credit_init_done_cycles;
+  parity_check = cfg_rhs.parity_check;                         // [parity]
+  parity_drop_mode = cfg_rhs.parity_drop_mode;
+  parity_err_inj = cfg_rhs.parity_err_inj;
   max_number_of_pool_request_cmd_credit = cfg_rhs.max_number_of_pool_request_cmd_credit;
   max_number_of_pool_orig_data_credit = cfg_rhs.max_number_of_pool_orig_data_credit;
   max_number_of_pool_wr_rsp_credit = cfg_rhs.max_number_of_pool_wr_rsp_credit;

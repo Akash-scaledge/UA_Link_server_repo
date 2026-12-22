@@ -74,6 +74,10 @@ class ualink_upli_completer_common #(type MONITOR_MP = virtual ualink_upli_compl
    */
   extern virtual function set_interface(virtual ualink_upli_completer_interface comp_vif);
 
+  // [parity] checks the parity of all signals this agent receives, every clock
+  extern virtual task check_parity();
+  extern virtual function upli_parity_vec_t rx_parity_errs();
+
 endclass: ualink_upli_completer_common
 
 // ===================================================================
@@ -92,6 +96,7 @@ task ualink_upli_completer_common::start();
   fork
     sample_interface_handshake_signals();
     sample_reset_signal();
+    check_parity();   // [parity]
     sample_rd_rsp_channel_credit();
     sample_wr_rsp_channel_credit();
     sample_req_channel();
@@ -136,6 +141,7 @@ task ualink_upli_completer_common::sample_rd_rsp_channel_credit();
       rd_rsp_credit_port_vc[2]  = `COMP_MON_CB.rd_rsp_credit_port2_vc; 
       rd_rsp_credit_port_vc[3]  = `COMP_MON_CB.rd_rsp_credit_port3_vc; 
 
+      if (!rx_drop())   // [parity]
       for (int i =0; i <`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH; i++) begin
         if (`COMP_MON_CB.rd_rsp_credit_vld[i]) begin
           if (`COMP_MON_CB.rd_rsp_credit_pool[i]) begin
@@ -195,6 +201,7 @@ task ualink_upli_completer_common::sample_wr_rsp_channel_credit();
       wr_rsp_credit_port_vc[2]  = `COMP_MON_CB.wr_rsp_credit_port2_vc; 
       wr_rsp_credit_port_vc[3]  = `COMP_MON_CB.wr_rsp_credit_port3_vc; 
 
+      if (!rx_drop())   // [parity]
       for (int i =0; i <`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH; i++) begin
         if (`COMP_MON_CB.wr_rsp_credit_vld[i]) begin
           if (`COMP_MON_CB.wr_rsp_credit_pool[i]) begin
@@ -257,6 +264,9 @@ task ualink_upli_completer_common::sample_req_channel();
       req_channel_req_h.req_meta_data        = `COMP_MON_CB.req_meta_data;
       req_channel_req_h.req_vc               = `COMP_MON_CB.req_vc;
       req_channel_req_h.req_pool             = `COMP_MON_CB.req_pool;
+      req_channel_req_h.req_vld_parity       = `COMP_MON_CB.req_vld_parity;   // [parity]
+      req_channel_req_h.req_addr_parity      = `COMP_MON_CB.req_addr_parity;
+      req_channel_req_h.req_parity           = `COMP_MON_CB.req_parity;
 
       if (mon_ap_en) completer_monitor.comp_mon_ap.write(req_channel_req_h);   // [upli-trace] monitor copy only
     end
@@ -285,6 +295,10 @@ task ualink_upli_completer_common::sample_orig_data_channel();
       orig_data_channel_h.orig_data_pool    = `COMP_MON_CB.orig_data_pool;
       orig_data_channel_h.orig_data.push_back(`COMP_MON_CB.orig_data);
       orig_data_channel_h.orig_data_byte_en.push_back(`COMP_MON_CB.orig_data_byte_en);
+      orig_data_channel_h.orig_data_vld_parity     = `COMP_MON_CB.orig_data_vld_parity;   // [parity]
+      orig_data_channel_h.orig_data_parity         = `COMP_MON_CB.orig_data_parity;
+      orig_data_channel_h.orig_data_byte_en_parity = `COMP_MON_CB.orig_data_byte_en_parity;
+      orig_data_channel_h.orig_data_fields_parity  = `COMP_MON_CB.orig_data_fields_parity;
 
       if (mon_ap_en) completer_monitor.comp_mon_ap.write(orig_data_channel_h);   // [upli-trace] monitor copy only
     end
@@ -299,5 +313,67 @@ task ualink_upli_completer_common::sample_interface_handshake_signals();
     is_comp_if_handshake_done = `COMP_MON_CB.comp_clk_req && `COMP_MON_CB.orig_clk_ack;
   end
 endtask: sample_interface_handshake_signals
+
+// ===================================================================
+// [parity] Even parity: the XOR of a group and its parity bit is 0 (an X or Z counts
+// as an error). *Vld and *CreditVld are checked every clock, the rest only with them.
+// The *Pool bits, ReqASI and the AuthTags are in no group of the spec's tables.
+function upli_parity_vec_t ualink_upli_completer_common::rx_parity_errs();
+  upli_parity_vec_t e;
+  logic [`UPLI_MAX_ORIG_DATA_WIDTH-1:0]        data;
+  logic [`UPLI_MAX_ORIG_DATA_PARITY_WIDTH-1:0] data_par;
+  e = '0;
+  if (!cfg.parity_check) return e;
+
+  e[UPLI_PAR_REQ_VLD] = (^{`COMP_MON_CB.req_valid, `COMP_MON_CB.req_vld_parity}) !== 1'b0;
+  if (`COMP_MON_CB.req_valid === 1'b1) begin
+    e[UPLI_PAR_REQ_ADDR] = (^{`COMP_MON_CB.req_addr, `COMP_MON_CB.req_addr_parity}) !== 1'b0;
+    e[UPLI_PAR_REQ]      = (^{`COMP_MON_CB.req_tag, `COMP_MON_CB.req_len, `COMP_MON_CB.req_attr,
+                             `COMP_MON_CB.req_cmd, `COMP_MON_CB.req_meta_data, `COMP_MON_CB.req_vc,
+                             `COMP_MON_CB.req_src_phys_acc_id, `COMP_MON_CB.req_dst_phys_acc_id,
+                             `COMP_MON_CB.req_port_id, `COMP_MON_CB.req_num_beats,
+                             `COMP_MON_CB.req_parity}) !== 1'b0;
+  end
+
+  e[UPLI_PAR_ORIG_DATA_VLD] = (^{`COMP_MON_CB.orig_data_vld, `COMP_MON_CB.orig_data_vld_parity}) !== 1'b0;
+  if (`COMP_MON_CB.orig_data_vld === 1'b1) begin
+    e[UPLI_PAR_ORIG_DATA_FIELDS]  = (^{`COMP_MON_CB.orig_data_last, `COMP_MON_CB.orig_data_error,
+                                      `COMP_MON_CB.orig_data_offset, `COMP_MON_CB.orig_data_port_id,
+                                      `COMP_MON_CB.orig_data_vc, `COMP_MON_CB.orig_data_fields_parity}) !== 1'b0;
+    e[UPLI_PAR_ORIG_DATA_BYTE_EN] = (^{`COMP_MON_CB.orig_data_byte_en, `COMP_MON_CB.orig_data_byte_en_parity}) !== 1'b0;
+    data     = `COMP_MON_CB.orig_data;
+    data_par = `COMP_MON_CB.orig_data_parity;
+    for (int i = 0; i < `UPLI_MAX_ORIG_DATA_PARITY_WIDTH; i++)
+      if ((^{data[64*i +: 64], data_par[i]}) !== 1'b0) e[UPLI_PAR_ORIG_DATA] = 1'b1;
+  end
+
+  e[UPLI_PAR_WR_RSP_CREDIT_VLD] = (^{`COMP_MON_CB.wr_rsp_credit_vld, `COMP_MON_CB.wr_rsp_credit_vld_parity}) !== 1'b0;
+  if (`COMP_MON_CB.wr_rsp_credit_vld !== 4'b0000)
+    e[UPLI_PAR_WR_RSP_CREDIT] = (^{`COMP_MON_CB.wr_rsp_credit_pool,
+                                `COMP_MON_CB.wr_rsp_credit_port0_vc,  `COMP_MON_CB.wr_rsp_credit_port1_vc,
+                                `COMP_MON_CB.wr_rsp_credit_port2_vc,  `COMP_MON_CB.wr_rsp_credit_port3_vc,
+                                `COMP_MON_CB.wr_rsp_credit_port0_num, `COMP_MON_CB.wr_rsp_credit_port1_num,
+                                `COMP_MON_CB.wr_rsp_credit_port2_num, `COMP_MON_CB.wr_rsp_credit_port3_num,
+                                `COMP_MON_CB.wr_rsp_credit_parity}) !== 1'b0;
+
+  e[UPLI_PAR_RD_RSP_CREDIT_VLD] = (^{`COMP_MON_CB.rd_rsp_credit_vld, `COMP_MON_CB.rd_rsp_credit_vld_parity}) !== 1'b0;
+  if (`COMP_MON_CB.rd_rsp_credit_vld !== 4'b0000)
+    e[UPLI_PAR_RD_RSP_CREDIT] = (^{`COMP_MON_CB.rd_rsp_credit_pool,
+                                `COMP_MON_CB.rd_rsp_credit_port0_vc,  `COMP_MON_CB.rd_rsp_credit_port1_vc,
+                                `COMP_MON_CB.rd_rsp_credit_port2_vc,  `COMP_MON_CB.rd_rsp_credit_port3_vc,
+                                `COMP_MON_CB.rd_rsp_credit_port0_num, `COMP_MON_CB.rd_rsp_credit_port1_num,
+                                `COMP_MON_CB.rd_rsp_credit_port2_num, `COMP_MON_CB.rd_rsp_credit_port3_num,
+                                `COMP_MON_CB.rd_rsp_credit_parity}) !== 1'b0;
+
+  return e;
+endfunction: rx_parity_errs
+
+// ===================================================================
+task ualink_upli_completer_common::check_parity();
+  forever begin
+    @(`COMP_MON_CB);
+    handle_parity_errs(rx_parity_errs(), mon_ap_en, (completer_monitor == null) ? "?" : completer_monitor.get_full_name());
+  end
+endtask: check_parity
 
 `endif // UALINK_UPLI_COMPLETER_COMMON_SV

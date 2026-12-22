@@ -80,6 +80,29 @@ class ualink_upli_common;
   //               VC 0..3, 4..7 = Pool credit used by a beat on VC 0..3.
   extern virtual function int credit_ret_entry(bit pool, bit [1:0] vc);
 
+  // [parity] 1 = Drop Mode (spec 3.1.3): entered on a UPLI Control Error when
+  //          cfg.parity_drop_mode = 1. Received beats and credits are discarded and
+  //          no new beat is sent, on all channels and ports, until reset.
+  bit drop_mode;
+
+  // [parity] Sender: 1 = invert the parity signal of the beat being driven now
+  //          (cfg.parity_err_inj). Call once per beat; en = 0: nothing is sent.
+  extern virtual function bit parity_inj(upli_parity_e sig, bit en = 1'b1);
+
+  // [parity] Receiver: parity errors of the current clock, one bit per upli_parity_e.
+  //          Implemented by the originator and completer commons.
+  extern virtual function upli_parity_vec_t rx_parity_errs();
+
+  // [parity] Receiver: 1 = discard what arrives in this clock (Drop Mode, or a
+  //          Control Error in this very clock).
+  extern virtual function bit rx_drop();
+
+  // [parity] One clock of the checker: report the errors, enter Drop Mode.
+  extern virtual function void handle_parity_errs(upli_parity_vec_t errs, bit report, string who);
+
+  // [parity] signal name as in the spec
+  extern static function string parity_name(int sig);
+
   /**
    * CONSTRUCTURE
    */
@@ -140,6 +163,7 @@ task ualink_upli_common::update_on_reset();
   end
   is_orig_if_handshake_done = 0;
   is_comp_if_handshake_done = 0;
+  drop_mode = 0;   // [parity]
 
 endtask: update_on_reset
 
@@ -188,5 +212,67 @@ endfunction: update_credit_init
 function bit ualink_upli_common::credit_init_ok(bit [3:0] complete, bit [1:0] port_id);
   return (!cfg.wait_credit_init_done) || complete[port_id];
 endfunction: credit_init_ok
+
+// ===============================================
+function bit ualink_upli_common::parity_inj(upli_parity_e sig, bit en = 1'b1);
+  if (!en || cfg.parity_err_inj[sig] == 0) return 1'b0;
+  cfg.parity_err_inj[sig] = cfg.parity_err_inj[sig] - 1;
+  return (cfg.parity_err_inj[sig] == 0);
+endfunction: parity_inj
+
+// ===============================================
+function upli_parity_vec_t ualink_upli_common::rx_parity_errs();
+  return '0;
+endfunction: rx_parity_errs
+
+// ===============================================
+function bit ualink_upli_common::rx_drop();
+  if (!cfg.parity_drop_mode) return 1'b0;
+  return drop_mode || ((rx_parity_errs() & ~UPLI_PAR_DATA_MASK) != 0);
+endfunction: rx_drop
+
+// ===============================================
+// [parity] Runs in the driver and the monitor copy of the common classes; only the
+// monitor copy reports (report = 1), so each error is printed once.
+function void ualink_upli_common::handle_parity_errs(upli_parity_vec_t errs, bit report, string who);
+  string what;
+  if (drop_mode || (errs == 0)) return;
+  if (report)
+    for (int s = 0; s < UPLI_PAR_NUM; s++) begin
+      if (!errs[s]) continue;
+      if (UPLI_PAR_DATA_MASK[s])     what = "UPLI Data Error, beat passed on as poisoned (*DataError = 1)";
+      else if (cfg.parity_drop_mode) what = "UPLI Control Error, Drop Mode until reset";
+      else                           what = "UPLI Control Error, only reported (parity_drop_mode = 0)";
+      `uvm_error("UPLI_PARITY", $sformatf("%s: %s error at %0t: %s", who, parity_name(s), $time, what))
+    end
+  if (cfg.parity_drop_mode && ((errs & ~UPLI_PAR_DATA_MASK) != 0)) drop_mode = 1'b1;
+endfunction: handle_parity_errs
+
+// ===============================================
+function string ualink_upli_common::parity_name(int sig);
+  case (sig)
+    UPLI_PAR_REQ_VLD:               return "ReqVldParity";
+    UPLI_PAR_REQ_ADDR:              return "ReqAddrParity";
+    UPLI_PAR_REQ:                   return "ReqParity";
+    UPLI_PAR_REQ_CREDIT_VLD:        return "ReqCreditVldParity";
+    UPLI_PAR_REQ_CREDIT:            return "ReqCreditParity";
+    UPLI_PAR_ORIG_DATA_VLD:         return "OrigDataVldParity";
+    UPLI_PAR_ORIG_DATA:             return "OrigDataParity";
+    UPLI_PAR_ORIG_DATA_BYTE_EN:     return "OrigDataByteEnParity";
+    UPLI_PAR_ORIG_DATA_FIELDS:      return "OrigDataFieldsParity";
+    UPLI_PAR_ORIG_DATA_CREDIT_VLD:  return "OrigDataCreditVldParity";
+    UPLI_PAR_ORIG_DATA_CREDIT:      return "OrigDataCreditParity";
+    UPLI_PAR_WR_RSP_VLD:            return "WrRspVldParity";
+    UPLI_PAR_WR_RSP:                return "WrRspParity";
+    UPLI_PAR_WR_RSP_CREDIT_VLD:     return "WrRspCreditVldParity";
+    UPLI_PAR_WR_RSP_CREDIT:         return "WrRspCreditParity";
+    UPLI_PAR_RD_RSP_VLD:            return "RdRspVldParity";
+    UPLI_PAR_RD_RSP_DATA:           return "RdRspDataParity";
+    UPLI_PAR_RD_RSP:                return "RdRspParity";
+    UPLI_PAR_RD_RSP_CREDIT_VLD:     return "RdRspCreditVldParity";
+    UPLI_PAR_RD_RSP_CREDIT:         return "RdRspCreditParity";
+    default: return $sformatf("parity signal %0d", sig);
+  endcase
+endfunction: parity_name
 
 `endif // UALINK_UPLI_COMMON_SV

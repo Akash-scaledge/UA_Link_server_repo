@@ -75,6 +75,10 @@ class ualink_upli_orignator_common #(type MONITOR_MP = virtual ualink_upli_orign
    */
   extern virtual task sample_interface_handshake_signals();
 
+  // [parity] checks the parity of all signals this agent receives, every clock
+  extern virtual task check_parity();
+  extern virtual function upli_parity_vec_t rx_parity_errs();
+
 endclass: ualink_upli_orignator_common
 
 // ===================================================================
@@ -92,6 +96,7 @@ task ualink_upli_orignator_common::start();
 
   fork
     sample_reset_signal();
+    check_parity();   // [parity]
     sample_interface_handshake_signals();
     sample_req_channel_credit();
     sample_orig_data_channel_credit();
@@ -151,6 +156,7 @@ task ualink_upli_orignator_common::sample_req_channel_credit();
       req_credit_port_vc[2]  = `ORIG_MON_CB.req_credit_port2_vc;
       req_credit_port_vc[3]  = `ORIG_MON_CB.req_credit_port3_vc;
 
+      if (!rx_drop())   // [parity]
       for(int i =0; i<`UPLI_MAX_REQ_CREDIT_VLD_WIDTH; i++) begin
         if(`ORIG_MON_CB.req_credit_vld[i] == 1) begin
           if(`ORIG_MON_CB.req_credit_pool[i] == 1) begin
@@ -211,6 +217,7 @@ task ualink_upli_orignator_common::sample_orig_data_channel_credit();
       orig_data_credit_port_vc[2]  = `ORIG_MON_CB.orig_data_credit_port2_vc;
       orig_data_credit_port_vc[3]  = `ORIG_MON_CB.orig_data_credit_port3_vc;
 
+      if (!rx_drop())   // [parity]
       for(int i =0; i<`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH; i++) begin
         if(`ORIG_MON_CB.orig_data_credit_vld[i] == 1) begin
           if(`ORIG_MON_CB.orig_data_credit_pool[i] == 1) begin
@@ -323,5 +330,65 @@ task ualink_upli_orignator_common::sample_rd_rsp_channel();
     end
   end
 endtask: sample_rd_rsp_channel
+
+// ===================================================================
+// [parity] Even parity: the XOR of a group and its parity bit is 0 (an X or Z counts
+// as an error). *Vld and *CreditVld are checked every clock, the rest only with them.
+// The *Pool bits, ReqASI and the AuthTags are in no group of the spec's tables.
+function upli_parity_vec_t ualink_upli_orignator_common::rx_parity_errs();
+  upli_parity_vec_t e;
+  logic [`UPLI_MAX_RD_RSP_DATA_WIDTH-1:0]        data;
+  logic [`UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH-1:0] data_par;
+  e = '0;
+  if (!cfg.parity_check) return e;
+
+  e[UPLI_PAR_REQ_CREDIT_VLD] = (^{`ORIG_MON_CB.req_credit_vld, `ORIG_MON_CB.req_credit_vld_parity}) !== 1'b0;
+  if (`ORIG_MON_CB.req_credit_vld !== 4'b0000)
+    e[UPLI_PAR_REQ_CREDIT] = (^{`ORIG_MON_CB.req_credit_pool,
+                                `ORIG_MON_CB.req_credit_port0_vc,  `ORIG_MON_CB.req_credit_port1_vc,
+                                `ORIG_MON_CB.req_credit_port2_vc,  `ORIG_MON_CB.req_credit_port3_vc,
+                                `ORIG_MON_CB.req_credit_port0_num, `ORIG_MON_CB.req_credit_port1_num,
+                                `ORIG_MON_CB.req_credit_port2_num, `ORIG_MON_CB.req_credit_port3_num,
+                                `ORIG_MON_CB.req_credit_parity}) !== 1'b0;
+
+  e[UPLI_PAR_ORIG_DATA_CREDIT_VLD] = (^{`ORIG_MON_CB.orig_data_credit_vld, `ORIG_MON_CB.orig_data_credit_vld_parity}) !== 1'b0;
+  if (`ORIG_MON_CB.orig_data_credit_vld !== 4'b0000)
+    e[UPLI_PAR_ORIG_DATA_CREDIT] = (^{`ORIG_MON_CB.orig_data_credit_pool,
+                                `ORIG_MON_CB.orig_data_credit_port0_vc,  `ORIG_MON_CB.orig_data_credit_port1_vc,
+                                `ORIG_MON_CB.orig_data_credit_port2_vc,  `ORIG_MON_CB.orig_data_credit_port3_vc,
+                                `ORIG_MON_CB.orig_data_credit_port0_num, `ORIG_MON_CB.orig_data_credit_port1_num,
+                                `ORIG_MON_CB.orig_data_credit_port2_num, `ORIG_MON_CB.orig_data_credit_port3_num,
+                                `ORIG_MON_CB.orig_data_credit_parity}) !== 1'b0;
+
+  e[UPLI_PAR_WR_RSP_VLD] = (^{`ORIG_MON_CB.wr_rsp_vld, `ORIG_MON_CB.wr_rsp_vld_parity}) !== 1'b0;
+  if (`ORIG_MON_CB.wr_rsp_vld === 1'b1)
+    e[UPLI_PAR_WR_RSP] = (^{`ORIG_MON_CB.wr_rsp_tag, `ORIG_MON_CB.wr_rsp_status,
+                           `ORIG_MON_CB.wr_rsp_src_phys_acc_id, `ORIG_MON_CB.wr_rsp_dst_phys_acc_id,
+                           `ORIG_MON_CB.wr_rsp_port_id, `ORIG_MON_CB.wr_rsp_vc,
+                           `ORIG_MON_CB.wr_rsp_parity}) !== 1'b0;
+
+  e[UPLI_PAR_RD_RSP_VLD] = (^{`ORIG_MON_CB.rd_rsp_vld, `ORIG_MON_CB.rd_rsp_vld_parity}) !== 1'b0;
+  if (`ORIG_MON_CB.rd_rsp_vld === 1'b1) begin
+    e[UPLI_PAR_RD_RSP] = (^{`ORIG_MON_CB.rd_rsp_tag, `ORIG_MON_CB.rd_rsp_status, `ORIG_MON_CB.rd_rsp_offset,
+                           `ORIG_MON_CB.rd_rsp_last, `ORIG_MON_CB.rd_rsp_num_beats, `ORIG_MON_CB.rd_rsp_vc,
+                           `ORIG_MON_CB.rd_rsp_src_phys_acc_id, `ORIG_MON_CB.rd_rsp_dst_phys_acc_id,
+                           `ORIG_MON_CB.rd_rsp_port_id, `ORIG_MON_CB.rd_rsp_data_error,
+                           `ORIG_MON_CB.rd_rsp_parity}) !== 1'b0;
+    data     = `ORIG_MON_CB.rd_rsp_data;
+    data_par = `ORIG_MON_CB.rd_rsp_data_parity;
+    for (int i = 0; i < `UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH; i++)
+      if ((^{data[64*i +: 64], data_par[i]}) !== 1'b0) e[UPLI_PAR_RD_RSP_DATA] = 1'b1;
+  end
+
+  return e;
+endfunction: rx_parity_errs
+
+// ===================================================================
+task ualink_upli_orignator_common::check_parity();
+  forever begin
+    @(`ORIG_MON_CB);
+    handle_parity_errs(rx_parity_errs(), mon_ap_en, (orignator_monitor == null) ? "?" : orignator_monitor.get_full_name());
+  end
+endtask: check_parity
 
 `endif // UALINK_UPLI_ORIGNATOR_COMMON_SV

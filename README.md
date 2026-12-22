@@ -347,6 +347,45 @@ creates four of them (`trace_a0`, `trace_a1`, `trace_b0`, `trace_b1`) and connec
 originator monitor (`orig_monitor.orig_mon_ap`), which samples all eight channels of the link.
 No driver or monitor behaviour changes.
 
+### Parity <!-- [parity] -->
+
+All 20 parity signals of the interface are driven and checked (spec tables 2-2, 2-8, 2-11
+and 2-14, RAS rules in 3.1). Parity is even: a group and its parity bit
+together hold an even number of ones.
+
+| Signal | Covers | Checked |
+|---|---|---|
+| `req_vld_parity`, `orig_data_vld_parity`, `wr_rsp_vld_parity`, `rd_rsp_vld_parity` | the channel's `*Vld` | every clock |
+| `*_credit_vld_parity` (4 signals) | the 4 `*CreditVld` bits | every clock |
+| `*_credit_parity` (4 signals) | `*CreditPool` and VC and Num of all four ports | when a `*CreditVld` bit is 1 |
+| `req_addr_parity` | `ReqAddr` | with `ReqVld` |
+| `req_parity` | `ReqTag`, `ReqLen`, `ReqAttr`, `ReqCmd`, `ReqMetaData`, `ReqVC`, `ReqSrcPhysAccID`, `ReqDstPhysAccID`, `ReqPortID`, `ReqNumBeats` | with `ReqVld` |
+| `orig_data_parity[7:0]`, `rd_rsp_data_parity[7:0]` | bit *i* covers data bits `64*i+63 : 64*i`, also bytes that are masked or not read | with the beat |
+| `orig_data_byte_en_parity` | `OrigDataByteEn` | with the beat |
+| `orig_data_fields_parity` | `OrigDataLast`, `OrigDataError`, `OrigDataOffset`, `OrigDataPortID`, `OrigDataVC` | with the beat |
+| `wr_rsp_parity` | `WrRspTag`, `WrRspStatus`, `WrRspSrcPhysAccID`, `WrRspDstPhysAccID`, `WrRspPortID`, `WrRspVC` | with `WrRspVld` |
+| `rd_rsp_parity` | `RdRspTag`, `RdRspStatus`, `RdRspOffset`, `RdRspLast`, `RdRspNumBeats`, `RdRspVC`, `RdRspSrcPhysAccID`, `RdRspDstPhysAccID`, `RdRspPortID`, `RdRspDataError` | with the beat |
+
+The spec's lists leave out `ReqPool`, `WrRspPool`, `RdRspPool`, `OrigDataPool`, `ReqASI` and the
+AuthTags, so no parity signal protects them.
+
+The agent that **receives** a signal checks it; an error is a `uvm_error` with ID `UPLI_PARITY` that
+names the signal and the agent (`grep UPLI_PARITY` the sim log). What happens next follows spec 3.1:
+
+- **Data Error** (`OrigDataParity`, `OrigDataByteEnParity`, `RdRspDataParity`): the beat is passed on
+  as poisoned. The next hop drives it with `OrigDataError` / `RdRspDataError` = 1 on that beat only,
+  and with good parity.
+- **Control Error** (all others): the beat or credit is dropped and the agent goes into Drop Mode.
+  It discards everything it receives and sends no new beat, on all channels and ports, until reset.
+  Each agent has its own Drop Mode; the TL's originator and completer do not share one, and Isolation
+  Mode is not modelled.
+
+`cfg.parity_check = 0` turns the checks of an agent off (for a peer that drives no parity),
+`cfg.parity_drop_mode = 0` only reports control errors. To inject an error, set
+`cfg.parity_err_inj[<signal>] = n` in the config of the **sending** agent: the *n*-th beat (or credit
+release) from then on goes out with that parity signal inverted, once. Example:
+`m_cfg.orig_cfg[0].parity_err_inj[UPLI_PAR_REQ_ADDR] = 1;` (names in `ualink_upli_enum_pkg.sv`).
+
 ### Viewing waveforms <!-- [wave-guide] -->
 
 From the repo root:
@@ -429,6 +468,8 @@ B1 (`rd_rsp_tag` / `wr_rsp_tag`), then A0 (`rd_rsp_tag` / `wr_rsp_tag`).
 | `upli_mem_wr_rd_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | Writes A → B, reads them back, checks every byte against B's memory model; partial byte-enable overwrites keep the old bytes; a never-written block reads as the fill value (`+NUM_PAIRS=<n>`, default 8) <!-- [mem-model] --> |
 | `upli_sb_rand_test` | `upli_sb_rand_seq` | Random Writes/Reads A → B → A over a 1 KB window (overlapping, partial byte enables, 1..4 beats, many outstanding); all data checked by the scoreboard (`+NUM_TXNS=<n>`, default 64). `+SB_CORRUPT=1` changes one byte of B's memory behind the scoreboard: that run must FAIL with `UPLI_SB` errors <!-- [upli-sb] --> |
 | `upli_credit_init_test` | `upli_sb_rand_seq` with a random VC per request | On links A0 and B1, for all four channels: no beat before `*CreditInitDone` was high for 2 clocks, and every Pool credit comes back with the VC of the beat that used it (`+NUM_TXNS=<n>`, default 64). `+NO_INIT_WAIT=1` turns the wait off: that run must FAIL with `UPLI_CREDIT_INIT` errors <!-- [credit-init] --> |
+| `upli_parity_test` | `upli_sb_rand_seq`, then `upli_mem_wr_seq` + `upli_mem_rd_seq` | Clean random traffic without a parity error, then each of the 20 parity signals is inverted once: exactly one `UPLI_PARITY` error, for that signal, from the agent receiving it; a data or byte enable error poisons only its own beat. The provoked errors are printed as UVM_INFO, so a pass is still `UVM_ERROR : 0` <!-- [parity] --> |
+| `upli_parity_drop_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | One control parity error on link A0 puts the receiving agent in Drop Mode: nothing of the next Write and Read gets through (`+PARITY_SIG=<n>` picks the signal, default 2 = `ReqParity`) <!-- [parity] --> |
 
 ---
 
@@ -584,6 +625,9 @@ The base test creates four config objects. Each is a `ualink_upli_cust_config` w
 | `auto_response` | completer answers every request it receives (set on `m_cfg_b.comp_cfg[0]` for A → B) |
 | `wait_credit_init_done` | sender waits for `*CreditInitDone` before its first beat (default 1). 0 breaks spec 2.6; only for negative tests <!-- [credit-init] --> |
 | `credit_init_done_cycles` | clocks in a row `*CreditInitDone` must be high (default 2; a smaller value is treated as 2) |
+| `parity_check` | this agent checks the parity of what it receives (default 1) <!-- [parity] --> |
+| `parity_drop_mode` | a parity Control Error puts this agent in Drop Mode until reset (default 1); 0 = only report it |
+| `parity_err_inj[signal]` | sending agent: *n* = invert this parity signal on the *n*-th beat from now, once (default 0) |
 | `mem` | completer only: byte-addressed memory answering reads (`fill_byte`, `fill_random`, `read_byte`, `write_byte`, `clear`) <!-- [mem-model] --> |
 | `bifurgation_mode` | `UPLI_BIF_X4_1` (1 port, default), `X2_2`, `X1_4` |
 | `max_number_of_vc_*_credit[port][vc]` | per-VC credits (not used yet) |
@@ -608,7 +652,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Write/read data integrity scoreboard, tag / one-response checks | Done (`upli_sb_rand_test`; also active in every other test) — reference memory, RdRsp checked on the target and requester links, forwarding check, end-of-test memory compare <!-- [upli-sb] --> |
 | Transaction log | Done — always written: `sim/upli_A2B.log`, `sim/upli_B2A.log` (see section 4) |
 | TL TX flits → TL RX decode between A and B | Not yet — TL RX transactor missing |
-| Parity generation and checking | Not yet |
+| Parity generation and checking | Done (`upli_parity_test`, `upli_parity_drop_test`) — all 20 signals, data poisoning, Drop Mode per agent; no Isolation Mode <!-- [parity] --> |
 | Multi-port (X2_2 / X1_4) | Not yet — config arrays are sized by width, not port count |
 
 Other known issues:
