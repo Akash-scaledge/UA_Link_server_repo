@@ -28,6 +28,9 @@ class ualink_upli_completer_active_common #(
   // [p2p] collects each Request + its OrigData beats; builds auto responses
   extern virtual task collect_requests();
   extern virtual function void make_response(ualink_upli_completer_transaction t);
+  // [spec-fix] takes the credits for the n beats of one response, if there are enough
+  extern virtual function bit take_rsp_credits(bit is_rd, bit [1:0] port, bit [1:0] vc, int n,
+                                               bit prefer_pool, output bit [3:0] beat_pool);
 
   /**
    * CONSTRCTUR: Create a new ualink_upli_completer_active_common class instance.
@@ -139,6 +142,8 @@ task ualink_upli_completer_active_common::async_init_signals();
   `COMP_DRV_CB.orig_data_credit_init_done <= '0;
   `COMP_DRV_CB.wr_rsp_vld                 <= 1'b0;
   `COMP_DRV_CB.rd_rsp_vld                 <= 1'b0;
+  `COMP_DRV_CB.wr_rsp_auth_tag            <= '0;   // [spec-fix] 0 whenever *Vld is 0
+  `COMP_DRV_CB.rd_rsp_auth_tag            <= '0;
   // [parity] even parity of the inactive *Vld / *CreditVld, checked every cycle
   `COMP_DRV_CB.wr_rsp_vld_parity           <= 1'b0;
   `COMP_DRV_CB.rd_rsp_vld_parity           <= 1'b0;
@@ -175,23 +180,28 @@ endfunction: drive_xact
 // ==================================================================
 task ualink_upli_completer_active_common::drive_wr_rsp_channel();
   // [p2p] drive queued Write Responses, one WrRsp credit each
+  // [spec-fix] a Pool or a VC credit; WrRspPool says which one was used
   ualink_upli_completer_transaction r;
+  bit [3:0] beat_pool;
+  bit       go;
   wait (is_orig_if_handshake_done && is_comp_if_handshake_done);
   forever begin
     if (drop_mode) wr_rsp_q.delete();   // [parity] Drop Mode: nothing more is sent
+    go = 0;
     if (wr_rsp_q.size() > 0 &&
-        credit_init_ok(upli_wr_rsp_channel_credit_init_complete, wr_rsp_q[0].wr_rsp_port_id) &&   // [credit-init]
-        upli_wr_rsp_channel_credit_pool[wr_rsp_q[0].wr_rsp_port_id] > 0) begin
+        credit_init_ok(upli_wr_rsp_channel_credit_init_complete, wr_rsp_q[0].wr_rsp_port_id))   // [credit-init]
+      go = take_rsp_credits(0, wr_rsp_q[0].wr_rsp_port_id, wr_rsp_q[0].wr_rsp_vc, 1,
+                            wr_rsp_q[0].wr_rsp_pool, beat_pool);   // [spec-fix]
+    if (go) begin
       r = wr_rsp_q.pop_front();
-      upli_wr_rsp_channel_credit_pool[r.wr_rsp_port_id]--;
       `COMP_DRV_CB.wr_rsp_port_id         <= r.wr_rsp_port_id;
-      `COMP_DRV_CB.wr_rsp_auth_tag        <= r.wr_rsp_auth_tag;
+      `COMP_DRV_CB.wr_rsp_auth_tag        <= cfg.auth_active ? r.wr_rsp_auth_tag : '0;   // [spec-fix]
       `COMP_DRV_CB.wr_rsp_src_phys_acc_id <= r.wr_rsp_src_phys_acc_id;
       `COMP_DRV_CB.wr_rsp_dst_phys_acc_id <= r.wr_rsp_dst_phys_acc_id;
       `COMP_DRV_CB.wr_rsp_tag             <= r.wr_rsp_tag;
       `COMP_DRV_CB.wr_rsp_status          <= r.wr_rsp_status;
       `COMP_DRV_CB.wr_rsp_vc              <= r.wr_rsp_vc;
-      `COMP_DRV_CB.wr_rsp_pool            <= r.wr_rsp_pool;
+      `COMP_DRV_CB.wr_rsp_pool            <= beat_pool[0];   // [spec-fix]
       `COMP_DRV_CB.wr_rsp_vld             <= 1'b1;
       `COMP_DRV_CB.wr_rsp_vld_parity      <= 1'b1 ^ parity_inj(UPLI_PAR_WR_RSP_VLD);   // [parity]
       `COMP_DRV_CB.wr_rsp_parity          <= (^{r.wr_rsp_tag, r.wr_rsp_status, r.wr_rsp_src_phys_acc_id,
@@ -199,6 +209,7 @@ task ualink_upli_completer_active_common::drive_wr_rsp_channel();
                                              ^ parity_inj(UPLI_PAR_WR_RSP);
       @(`COMP_DRV_CB);
       `COMP_DRV_CB.wr_rsp_vld             <= 1'b0;
+      `COMP_DRV_CB.wr_rsp_auth_tag        <= '0;     // [spec-fix]
       `COMP_DRV_CB.wr_rsp_vld_parity      <= 1'b0;   // [parity]
       `uvm_info("UPLI_COMP_TX", $sformatf("%s drove WrRsp Tag=0x%0h Status=%0d",
                 driver.get_full_name(), r.wr_rsp_tag, r.wr_rsp_status), UVM_LOW)
@@ -212,7 +223,10 @@ endtask: drive_wr_rsp_channel
 // ==================================================================
 task ualink_upli_completer_active_common::drive_rd_rsp_channel();
   // [p2p] drive queued Read Responses: all beats back to back, one RdRsp credit per beat
+  // [spec-fix] Pool or VC credits; RdRspPool of each beat says which one it used
   ualink_upli_completer_transaction r;
+  bit [3:0] beat_pool;
+  bit       go;
   int nb;
   bit [`UPLI_MAX_RD_RSP_DATA_WIDTH-1:0]        data;       // [parity]
   bit [`UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH-1:0] data_par;
@@ -224,12 +238,14 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
     if (drop_mode) rd_rsp_q.delete();   // [parity] Drop Mode: nothing more is sent
     if (rd_rsp_q.size() > 0 && rd_rsp_q[0].rd_rsp_data.size() == 0)
       rd_rsp_q[0].rd_rsp_data = new[1];
+    go = 0;
     if (rd_rsp_q.size() > 0 &&
-        credit_init_ok(upli_rd_rsp_channel_credit_init_complete, rd_rsp_q[0].rd_rsp_port_id) &&   // [credit-init]
-        upli_rd_rsp_channel_credit_pool[rd_rsp_q[0].rd_rsp_port_id] >= rd_rsp_q[0].rd_rsp_data.size()) begin
+        credit_init_ok(upli_rd_rsp_channel_credit_init_complete, rd_rsp_q[0].rd_rsp_port_id))   // [credit-init]
+      go = take_rsp_credits(1, rd_rsp_q[0].rd_rsp_port_id, rd_rsp_q[0].rd_rsp_vc, rd_rsp_q[0].rd_rsp_data.size(),
+                            rd_rsp_q[0].rd_rsp_pool, beat_pool);   // [spec-fix]
+    if (go) begin
       r  = rd_rsp_q.pop_front();
       nb = r.rd_rsp_data.size();
-      upli_rd_rsp_channel_credit_pool[r.rd_rsp_port_id] -= nb;
       for (int b = 0; b < nb; b++) begin
         data      = r.rd_rsp_data[b];
         num_beats = nb - 1;
@@ -237,7 +253,7 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
         last      = (b == nb-1);
         err       = (r.rd_rsp_data_beat_err != 0) ? r.rd_rsp_data_beat_err[offset] : r.rd_rsp_data_error;   // [parity]
         `COMP_DRV_CB.rd_rsp_port_id         <= r.rd_rsp_port_id;
-        `COMP_DRV_CB.rd_rsp_auth_tag        <= r.rd_rsp_auth_tag;
+        `COMP_DRV_CB.rd_rsp_auth_tag        <= cfg.auth_active ? r.rd_rsp_auth_tag : '0;   // [spec-fix]
         `COMP_DRV_CB.rd_rsp_src_phys_acc_id <= r.rd_rsp_src_phys_acc_id;
         `COMP_DRV_CB.rd_rsp_dst_phys_acc_id <= r.rd_rsp_dst_phys_acc_id;
         `COMP_DRV_CB.rd_rsp_tag             <= r.rd_rsp_tag;
@@ -248,7 +264,7 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
         `COMP_DRV_CB.rd_rsp_last            <= last;
         `COMP_DRV_CB.rd_rsp_data_error      <= err;
         `COMP_DRV_CB.rd_rsp_vc              <= r.rd_rsp_vc;
-        `COMP_DRV_CB.rd_rsp_pool            <= r.rd_rsp_pool;
+        `COMP_DRV_CB.rd_rsp_pool            <= beat_pool[offset];   // [spec-fix]
         `COMP_DRV_CB.rd_rsp_vld             <= 1'b1;
         // [parity] good parity on all 64 bytes, also on poisoned or unread ones
         for (int i = 0; i < `UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH; i++) data_par[i] = ^data[64*i +: 64];
@@ -261,6 +277,7 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
         @(`COMP_DRV_CB);
       end
       `COMP_DRV_CB.rd_rsp_vld  <= 1'b0;
+      `COMP_DRV_CB.rd_rsp_auth_tag <= '0;          // [spec-fix]
       `COMP_DRV_CB.rd_rsp_vld_parity <= 1'b0;   // [parity]
       `COMP_DRV_CB.rd_rsp_last <= 1'b0;
       `uvm_info("UPLI_COMP_TX", $sformatf("%s drove RdRsp Tag=0x%0h with %0d data beat(s)",
@@ -271,15 +288,43 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
   end
 endtask: drive_rd_rsp_channel
 
+// ==================================================================
+// [spec-fix] Spec 2.6: a beat uses a Pool credit (*Pool = 1) or a VC credit of its
+// own VC (*Pool = 0), and the receiver may have released only one of the two kinds.
+// prefer_pool is the Pool bit of the response: that kind is used first, the other
+// kind when it runs out. beat_pool[b] = kind used by beat b, driven as *Pool.
+// All n credits are taken, or (return 0) none: the beats of a RdRsp are contiguous.
+function bit ualink_upli_completer_active_common::take_rsp_credits(bit is_rd, bit [1:0] port, bit [1:0] vc, int n,
+                                                                   bit prefer_pool, output bit [3:0] beat_pool);
+  int have_pool, have_vc, n_first;
+  beat_pool = '0;
+  have_pool = is_rd ? upli_rd_rsp_channel_credit_pool[port]   : upli_wr_rsp_channel_credit_pool[port];
+  have_vc   = is_rd ? upli_rd_rsp_channel_credit_vc[port][vc] : upli_wr_rsp_channel_credit_vc[port][vc];
+  if (have_pool + have_vc < n) return 0;
+  n_first = prefer_pool ? have_pool : have_vc;      // beats that use the preferred kind
+  if (n_first > n) n_first = n;
+  for (int b = 0; b < n; b++) begin
+    beat_pool[b] = (b < n_first) ? prefer_pool : !prefer_pool;
+    if (is_rd) begin
+      if (beat_pool[b]) upli_rd_rsp_channel_credit_pool[port]--;
+      else              upli_rd_rsp_channel_credit_vc[port][vc]--;
+    end
+    else begin
+      if (beat_pool[b]) upli_wr_rsp_channel_credit_pool[port]--;
+      else              upli_wr_rsp_channel_credit_vc[port][vc]--;
+    end
+  end
+  return 1;
+endfunction: take_rsp_credits
+
 
 // ==================================================================
 task ualink_upli_completer_active_common::drive_req_credits();
-  // [hndshk] Releases cfg.max_number_of_pool_request_cmd_credit[0] Pool credits on
-  // port 0, then asserts ReqCreditInitDone[0] (spec 2.6).
+  // [hndshk] Releases cfg.max_number_of_pool_request_cmd_credit[0] Pool credits and
+  // [spec-fix] cfg.max_number_of_vc_request_cmd_credit[0][vc] VC credits on port 0, then asserts ReqCreditInitDone[0] (spec 2.6).
   // [credit-ret] Then gives back one Request credit per Request received, on the
   // same port and as the same Pool/VC credit, up to 4 per port per cycle.
-  int remaining;
-  int n;
+  int init_q[$];   // [spec-fix] initial credits still to be released
   bit [`UPLI_MAX_REQ_CREDIT_VLD_WIDTH-1:0]       vld;
   bit [`UPLI_MAX_REQ_CREDIT_VLD_WIDTH-1:0]       pool;
   bit [`UPLI_MAX_REQ_CREDIT_PORT0_VC_WIDTH-1:0]  vc[`UPLI_MAX_REQ_CREDIT_VLD_WIDTH];
@@ -289,15 +334,18 @@ task ualink_upli_completer_active_common::drive_req_credits();
   wait (is_comp_if_handshake_done == 1);
   @(`COMP_DRV_CB);
 
-  remaining = cfg.max_number_of_pool_request_cmd_credit[0];
-  while (remaining > 0) begin
-    n = (remaining > 4) ? 4 : remaining;      // *Num is 2 bits = value+1
-    vc     = '{default: 2'd0};   // [parity] all ports are driven, never X
-    num    = '{default: 2'd0};
-    num[0] = n - 1;
-    drive_req_credit_bus(4'b0001, 4'b0001, vc, num);
+  // [spec-fix] first the Pool credits, then the VC credits of VC 0..3
+  repeat (cfg.max_number_of_pool_request_cmd_credit[0]) init_q.push_back(credit_ret_entry(1'b1, 2'd0));
+  for (int v = 0; v < 2**`UPLI_MAX_REQ_VC_WIDTH; v++)
+    repeat (cfg.max_number_of_vc_request_cmd_credit[0][v]) init_q.push_back(credit_ret_entry(1'b0, v));
+  vld  = '0;                   // [parity] all ports are driven, never X
+  pool = '0;
+  vc   = '{default: 2'd0};
+  num  = '{default: 2'd0};
+  while (init_q.size() > 0) begin
+    next_credit_return(init_q, vld[0], pool[0], vc[0], num[0]);   // up to 4 per clock
+    drive_req_credit_bus(vld, pool, vc, num);
     @(`COMP_DRV_CB);
-    remaining -= n;
   end
   vc  = '{default: 2'd0};
   num = '{default: 2'd0};
@@ -318,12 +366,11 @@ endtask: drive_req_credits
 
 // ==================================================================
 task ualink_upli_completer_active_common::drive_orig_data_credits();
-  // [orig-data] Releases cfg.max_number_of_pool_orig_data_credit[0] Pool credits on
-  // port 0, then asserts OrigDataCreditInitDone[0].
+  // [orig-data] Releases cfg.max_number_of_pool_orig_data_credit[0] Pool credits and
+  // [spec-fix] cfg.max_number_of_vc_orig_data_credit[0][vc] VC credits on port 0, then asserts OrigDataCreditInitDone[0].
   // [credit-ret] Then gives back one OrigData credit per OrigData beat received,
   // on the same port and as the same Pool/VC credit, up to 4 per port per cycle.
-  int remaining;
-  int n;
+  int init_q[$];   // [spec-fix] initial credits still to be released
   bit [`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH-1:0]       vld;
   bit [`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH-1:0]       pool;
   bit [`UPLI_MAX_ORIG_DATA_CREDIT_PORT0_VC_WIDTH-1:0]  vc[`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH];
@@ -332,15 +379,18 @@ task ualink_upli_completer_active_common::drive_orig_data_credits();
   wait (is_comp_if_handshake_done == 1);
   @(`COMP_DRV_CB);
 
-  remaining = cfg.max_number_of_pool_orig_data_credit[0];
-  while (remaining > 0) begin
-    n = (remaining > 4) ? 4 : remaining;      // *Num is 2 bits = value+1
-    vc     = '{default: 2'd0};   // [parity] all ports are driven, never X
-    num    = '{default: 2'd0};
-    num[0] = n - 1;
-    drive_orig_data_credit_bus(4'b0001, 4'b0001, vc, num);
+  // [spec-fix] first the Pool credits, then the VC credits of VC 0..3
+  repeat (cfg.max_number_of_pool_orig_data_credit[0]) init_q.push_back(credit_ret_entry(1'b1, 2'd0));
+  for (int v = 0; v < 2**`UPLI_MAX_REQ_VC_WIDTH; v++)
+    repeat (cfg.max_number_of_vc_orig_data_credit[0][v]) init_q.push_back(credit_ret_entry(1'b0, v));
+  vld  = '0;                   // [parity] all ports are driven, never X
+  pool = '0;
+  vc   = '{default: 2'd0};
+  num  = '{default: 2'd0};
+  while (init_q.size() > 0) begin
+    next_credit_return(init_q, vld[0], pool[0], vc[0], num[0]);   // up to 4 per clock
+    drive_orig_data_credit_bus(vld, pool, vc, num);
     @(`COMP_DRV_CB);
-    remaining -= n;
   end
   vc  = '{default: 2'd0};
   num = '{default: 2'd0};
@@ -434,9 +484,12 @@ task ualink_upli_completer_active_common::collect_requests();
 endtask: collect_requests
 
 // ==================================================================
-// [p2p] make_response: Read/AtomicR -> read response (data beats = bytes/64,
-// 1..4), everything else -> write response. Status OKAY, tag echoed,
-// source/destination accelerator IDs swapped, Pool credit.
+// [p2p] make_response: Read/AtomicR -> read response, everything else -> write
+// response. Status OKAY, tag echoed, source/destination accelerator IDs swapped.
+// [spec-fix] One RdRsp beat per 64-byte block a Read touches (rd_rsp_beats()). A
+// Write Message is answered on the channel its type asks for and does not touch
+// the memory; its RdRsp is one beat of zeros. The response prefers the kind of
+// credit (Pool / VC) the Request used, see take_rsp_credits().
 // [mem-model] Write/WriteFull data is stored in cfg.mem (per byte enable);
 // read data is taken from cfg.mem. Bytes never written return the fill value
 // and are noted on the RdRsp entry of the transaction log ("-- MEM:").
@@ -447,11 +500,9 @@ function void ualink_upli_completer_active_common::make_response(ualink_upli_com
   string note;
   if (cfg.mem == null) cfg.mem = ualink_upli_mem_model::type_id::create({cfg.get_name(), "_mem"});
   r = ualink_upli_completer_transaction::type_id::create("auto_rsp");
-  if (t.req_cmd inside {6'h03, 6'h30}) begin
+  if (t.expects_rd_rsp()) begin   // [spec-fix]
     nbytes = (int'(t.req_len) + 1) * 4;
-    nbeats = (nbytes + 63) / 64;
-    if (nbeats < 1) nbeats = 1;
-    if (nbeats > 4) nbeats = 4;
+    nbeats = t.rd_rsp_beats();   // [spec-fix]
     r.rd_rsp_vld             = 1;
     r.rd_rsp_port_id         = t.req_port_id;
     r.rd_rsp_tag             = t.req_tag;
@@ -459,7 +510,12 @@ function void ualink_upli_completer_active_common::make_response(ualink_upli_com
     r.rd_rsp_dst_phys_acc_id = t.req_src_phys_acc_id;
     r.rd_rsp_status          = '0;
     r.rd_rsp_vc              = t.req_vc;
-    r.rd_rsp_pool            = 1'b1;
+    r.rd_rsp_pool            = t.req_pool;   // [spec-fix]
+    if (t.is_write_message_cmd()) begin      // [spec-fix] no memory behind a message
+      r.rd_rsp_data = new[nbeats];
+      rd_rsp_q.push_back(r);
+      return;
+    end
     n_unw = cfg.mem.read_req(64'(t.req_addr), nbytes, nbeats, r.rd_rsp_data, first_unw);
     `uvm_info("UPLI_MEM", $sformatf("%s read Tag=0x%0h Addr=0x%0h %0d byte(s) in %0d beat(s) from memory",
               driver.get_full_name(), t.req_tag, t.req_addr, nbytes, nbeats), UVM_MEDIUM)
@@ -485,7 +541,7 @@ function void ualink_upli_completer_active_common::make_response(ualink_upli_com
     r.wr_rsp_dst_phys_acc_id = t.req_src_phys_acc_id;
     r.wr_rsp_status          = '0;
     r.wr_rsp_vc              = t.req_vc;
-    r.wr_rsp_pool            = 1'b1;
+    r.wr_rsp_pool            = t.req_pool;   // [spec-fix]
     wr_rsp_q.push_back(r);
   end
 endfunction: make_response

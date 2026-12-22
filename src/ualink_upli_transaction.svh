@@ -171,6 +171,11 @@ class ualink_upli_transaction extends uvm_sequence_item;
   extern virtual function bit is_read_vendor_defined_cmd();
   extern virtual function bit is_credit_update_pkt();
   extern virtual function bit is_req_pool();
+  // [spec-fix] what the command of this Request means on the other channels
+  extern virtual function bit is_write_message_cmd();
+  extern virtual function bit has_orig_data();
+  extern virtual function bit expects_rd_rsp();
+  extern virtual function int rd_rsp_beats();
 
 endclass : ualink_upli_transaction
 
@@ -639,6 +644,54 @@ function bit ualink_upli_transaction::is_req_pool();
 
 endfunction: is_req_pool
 
+// =========================================================
+// [spec-fix] is_write_message_cmd : UPLI Write Message
+// =========================================================
+function bit ualink_upli_transaction::is_write_message_cmd();
+
+  return req_cmd == UPLI_CMD_WRITE_MESSAGE;
+
+endfunction: is_write_message_cmd
+
+// =========================================================
+// [spec-fix] has_orig_data : ReqNumBeats+1 OrigData beats go with this Request.
+//   ReqCmd[5] says so for every command: Write, WriteFull, Write Message,
+//   Atomics and the vendor defined ones (spec 2.7.4.6).
+// =========================================================
+function bit ualink_upli_transaction::has_orig_data();
+
+  return req_cmd[5];
+
+endfunction: has_orig_data
+
+// =========================================================
+// [spec-fix] expects_rd_rsp : 1 = answered on the Read Response/Data channel,
+//   0 = on the Write Response channel. For a Write Message the type in
+//   ReqMetaData decides (spec table 2-7): only 0x02, KeyRollMsg.RdRspChannel, is
+//   answered with a RdRsp. The vendor defined types 0xF0-0xFF are taken as WrRsp;
+//   override this function if yours differ.
+// =========================================================
+function bit ualink_upli_transaction::expects_rd_rsp();
+
+  if (is_write_message_cmd()) return req_meta_data == 8'h02;
+  return is_read_cmd() || (req_cmd == UPLI_CMD_ATOMIC_RETURN);
+
+endfunction: expects_rd_rsp
+
+// =========================================================
+// [spec-fix] rd_rsp_beats : RdRsp beats that answer this Request (0 = WrRsp).
+//   Read: one beat per 64-byte block it touches, so the start address counts
+//   (spec 2.8): 8 bytes at address 60 are 2 beats. AtomicR and Write Message: 1.
+// =========================================================
+function int ualink_upli_transaction::rd_rsp_beats();
+  int n;
+
+  if (!expects_rd_rsp()) return 0;
+  if (!is_read_cmd())    return 1;
+  n = (int'(req_addr[5:0]) + (int'(req_len) + 1) * 4 + 63) / 64;
+  return (n > 4) ? 4 : n;   // more than 4 only if it illegally crosses 256 bytes
+
+endfunction: rd_rsp_beats
 
 
 `endprotect

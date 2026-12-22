@@ -10,6 +10,8 @@
 //     2. a returned credit carries the Pool bit and VC of a beat that used one
 //     3. at the end, every Pool/VC combination got back as many credits as its
 //        beats used, and every channel carried at least one beat
+//     4. [spec-fix] a beat has a credit of the kind it names: a Pool credit
+//        (*Pool = 1) or a VC credit of its own VC (*Pool = 0)
 // ----------------------------------------------------------------------------
 class upli_credit_init_checker extends uvm_component;
 
@@ -27,6 +29,7 @@ class upli_credit_init_checker extends uvm_component;
   int unsigned early[4];            // beats that broke rule 1
   int unsigned used[4][4][8];       // [channel][port][{pool, vc}] credits used by beats
   int unsigned ret[4][4][8];        // [channel][port][{pool, vc}] credits given back
+  int          left[4][4][5];       // [spec-fix] [channel][port][0..3 = VC credits of VC, 4 = Pool] sender's credits
 
   function new(string name = "upli_credit_init_checker", uvm_component parent = null);
     super.new(name, parent);
@@ -51,6 +54,11 @@ class upli_credit_init_checker extends uvm_component;
       beats[c] = beats[c] + 1;
       k = {pool, vc};
       used[c][port][k] = used[c][port][k] + 1;
+      // [spec-fix] rule 4. A credit seen in this clock is counted below, after the beat.
+      left[c][port][pool ? 4 : vc] = left[c][port][pool ? 4 : vc] - 1;
+      if (left[c][port][pool ? 4 : vc] < 0)
+        `uvm_error("UPLI_CREDIT_INIT", $sformatf("Link %s: %s beat on port %0d VC %0d at %0t with *Pool = %0b, but the sender has no %s credit left (spec 2.6)",
+                   link_name, ch_name[c], port, vc, $time, pool, pool ? "Pool" : "VC"))
       if (!complete[c][port]) begin
         early[c] = early[c] + 1;
         if (early[c] == 1)   // the rest is counted in report_phase
@@ -59,6 +67,10 @@ class upli_credit_init_checker extends uvm_component;
       end
     end
     for (int p = 0; p < 4; p++) begin
+      if (crd_vld[p]) begin   // [spec-fix]
+        k = crd_pool[p] ? 4 : crd_vc[2*p +: 2];
+        left[c][p][k] = left[c][p][k] + crd_num[2*p +: 2] + 1;
+      end
       if (crd_vld[p] && init_done[p]) begin   // after the initial release: a credit return
         k = {crd_pool[p], crd_vc[2*p +: 2]};
         ret[c][p][k] = ret[c][p][k] + crd_num[2*p +: 2] + 1;

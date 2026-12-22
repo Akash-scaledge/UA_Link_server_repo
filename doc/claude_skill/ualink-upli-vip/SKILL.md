@@ -99,7 +99,7 @@ Key fields: `max_number_of_pool_request_cmd_credit[port]`, `max_number_of_pool_o
 1. Reset low 100 ns, de-asserted on a `posedge upli_clk` (spec 4.1).
 2. Connection handshake (spec 4.3): `OrigClkReq`→`CompClkAck`, `CompClkReq`→`OrigClkAck`, one cycle
    after reset; both sides connect independently; nothing moves until all four are high; held until reset.
-3. Initial credits on **port 0, pool only**, up to 4 per cycle (`*Num` = value+1), then
+3. Initial credits on **port 0** (Pool, then VC, see 11), up to 4 per cycle (`*Num` = value+1), then
    `*CreditInitDone[0]` held high. Completer: Req + OrigData. Originator: WrRsp + RdRsp.
    Senders wait (`[credit-init]`, spec 2.6 p45): per port/channel, `*CreditInitDone` high for
    `cfg.credit_init_done_cycles` (2) clocks in a row (`update_credit_init()`), then ignored until reset.
@@ -110,7 +110,7 @@ Key fields: `max_number_of_pool_request_cmd_credit[port]`, `max_number_of_pool_o
    `OrigDataLast` on the final beat (`drive_orig_data_beats()`).
 6. Responses: completer drives WrRsp (1 beat, 1 credit) and RdRsp (all beats, one credit per beat,
    `RdRspOffset`, `RdRspLast`). `auto_response`: Read/AtomicR (0x03/0x30) → RdRsp with
-   bytes/64 beats (1..4); everything else → WrRsp; status OKAY; tag echoed; src/dst IDs swapped.
+   one beat per 64-byte block touched (1..4); everything else → WrRsp; status OKAY; tag echoed; src/dst IDs swapped.
 7. Credit return (`[credit-ret]`): after the initial credits, a completer gives back 1 Req credit per
    Request and 1 OrigData credit per beat received; an originator gives back 1 WrRsp credit per WrRsp
    and 1 RdRsp credit per beat. Same port, same Pool bit and VC as the beat (also Pool credits, `credit_ret_entry()`), up to 4 per port per cycle, as soon
@@ -139,6 +139,15 @@ Key fields: `max_number_of_pool_request_cmd_credit[port]`, `max_number_of_pool_o
    (`orig_data_beat_err` / `rd_rsp_data_beat_err`, copied by the p2p fwd seqs). Control Error: Drop Mode
    per agent until reset (`drop_mode`, `rx_drop()`). cfg: `parity_check`, `parity_drop_mode`,
    `parity_err_inj[UPLI_PAR_*] = n` (sender inverts the n-th one, once). No Isolation Mode.
+
+11. Spec rules (`[spec-fix]`): `ualink_upli_transaction` answers what a Request means on the other
+   channels: `has_orig_data()` (= `ReqCmd[5]`, so Write Message too), `expects_rd_rsp()` (Write Message
+   by `ReqMetaData`: 0x02 = RdRsp, else WrRsp), `rd_rsp_beats()` (64-byte blocks touched; AtomicR and
+   Write Message 1). Use these, do not list commands again. The scoreboard works out the Read beats on
+   its own and reports `256-BYTE BOUNDARY`. Credits: `max_number_of_vc_*_credit[0][vc]` are released
+   after the Pool credits; `take_rsp_credits()` in the completer uses the kind of the response's Pool
+   bit first, then the other kind, per beat. Requests stay strict: `req_pool` picks the kind.
+   `cfg.auth_active = 0` drives all AuthTags as 0.
 
 Commands: Read 0x03, Write 0x28, WriteFull 0x29, WriteMessage 0x2A, AtomicR 0x30, AtomicNR 0x32.
 `ReqLen` = DWs−1; `ReqNumBeats` = beats−1; `ReqCmd[5]=1` means OrigData follows.
@@ -171,6 +180,8 @@ Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `up
 | `upli_credit_init_test` | `upli_sb_rand_test` traffic with random VCs; `upli_credit_init_checker` on links A0/B1 (signals only): no beat before `*CreditInitDone` was high 2 clocks, Pool credits returned with the beat's VC. `+NO_INIT_WAIT=1` must FAIL with `UPLI_CREDIT_INIT` errors (self-test) |
 | `upli_parity_test` | clean traffic, then each of the 20 parity signals inverted once: exactly one `UPLI_PARITY` error, right signal and receiver; data errors poison only beat 1. `upli_parity_catcher` turns provoked errors into UVM_INFO, so pass = 0 errors |
 | `upli_parity_drop_test` | one control parity error on A0 -> receiver in Drop Mode, nothing passes after it (`+PARITY_SIG=<n>`, default 2) |
+| `upli_spec_rules_test` | directed: Read beat counts worked out by hand, atomics, a Write Message of every type, AuthTags 0 (`upli_link_rules_checker` on A0/B1). Seq: `upli_one_req_seq` (any field chosen) |
+| `upli_vc_credit_test` | random traffic on Pool and VC credits, B1 responses on VC credits only, half of the Reads DW aligned; `upli_credit_init_checker` rule 4: every beat has a credit of the kind it names |
 | `upli_mem_wr_rd_test` | write then read back through B's memory, every byte checked; partial-BE overwrites; unwritten block reads fill; peeks B's memory (`+NUM_PAIRS=<n>`, default 8). Seqs: `upli_mem_wr_seq` / `upli_mem_rd_seq` (chosen addr) |
 
 New test = sequence (`uvm_sequence #(ualink_upli_orignator_transaction)`, `randomize() with {...}`),
@@ -198,8 +209,9 @@ Known limitations:
 - Port 0 / X4_1 only: config credit arrays and `upli_req_q` were sized by width, not port count.
 - `ualink_upli_env` hard-codes interface indices (all originator agents → if 0, completers → if 1).
 - Memory model: atomics do not change memory; beat b always maps to `(ReqAddr & ~63) + 64*b` (per-beat
-  `OrigDataOffset` is not used); RdRsp beat count is still bytes/64 even for unaligned reads.
-- Scoreboard: no ordering rules checked (responses may come in any order); atomics not modelled.
+  `OrigDataOffset` is not used).
+- Scoreboard: compares all 64 bytes of a RdRsp beat, also those outside ReqAddr/ReqLen, which the spec
+  leaves undefined; no ordering rules checked (responses may come in any order); atomics not modelled.
 - TL TX transactor: uncompressed **response** FTYPE set to 0x1 (must be 0x2); `data_64B` never
   allocated; POOL copied from UPLI ReqPool (must come from TL credit management); RD/WR derived
   from `req_cmd`; no read-response data half-flits, byte-enable / atomic half-flits, packing,

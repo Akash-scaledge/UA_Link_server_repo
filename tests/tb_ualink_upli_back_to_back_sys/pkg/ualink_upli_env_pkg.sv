@@ -33,6 +33,7 @@ package ualink_upli_env_pkg;
   `include "upli_sb_rand_test.sv"         // [upli-sb] after upli_p2p_test, upli_mem_seqs, upli_sb_seqs
   `include "upli_credit_init_test.sv"     // [credit-init] after upli_sb_rand_test
   `include "upli_parity_test.sv"          // [parity] after upli_sb_rand_test
+  `include "upli_spec_rules_test.sv"      // [spec-fix] after upli_credit_init_test
 
 endpackage: ualink_upli_env_pkg
 
