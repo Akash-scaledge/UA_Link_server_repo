@@ -34,6 +34,7 @@ package ualink_upli_env_pkg;
   `include "upli_credit_init_test.sv"     // [credit-init] after upli_sb_rand_test
   `include "upli_parity_test.sv"          // [parity] after upli_sb_rand_test
   `include "upli_spec_rules_test.sv"      // [spec-fix] after upli_credit_init_test
+  `include "upli_b2a_test.sv"             // [b2a] after upli_credit_init_test: upli_b2a_test, upli_bidir_test
 
 endpackage: ualink_upli_env_pkg
 

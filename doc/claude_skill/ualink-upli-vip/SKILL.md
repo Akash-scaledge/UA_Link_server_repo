@@ -182,6 +182,8 @@ Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `up
 | `upli_parity_drop_test` | one control parity error on A0 -> receiver in Drop Mode, nothing passes after it (`+PARITY_SIG=<n>`, default 2) |
 | `upli_spec_rules_test` | directed: Read beat counts worked out by hand, atomics, a Write Message of every type, AuthTags 0 (`upli_link_rules_checker` on A0/B1). Seq: `upli_one_req_seq` (any field chosen) |
 | `upli_vc_credit_test` | random traffic on Pool and VC credits, B1 responses on VC credits only, half of the Reads DW aligned; `upli_credit_init_checker` rule 4: every beat has a credit of the kind it names |
+| `upli_b2a_test` | [b2a] only B sends random traffic (B0 -> A1), A answers from its memory; `sb_b2a`, `upli_credit_init_checker` on B0/A1, nothing A->B (`+NUM_TXNS`, `+SB_CORRUPT=1` must FAIL) |
+| `upli_bidir_test` | [b2a] extends it: A and B send at the same time, same tags and addresses both ways; both scoreboards, checkers on all 4 links, directions must overlap |
 | `upli_mem_wr_rd_test` | write then read back through B's memory, every byte checked; partial-BE overwrites; unwritten block reads fill; peeks B's memory (`+NUM_PAIRS=<n>`, default 8). Seqs: `upli_mem_wr_seq` / `upli_mem_rd_seq` (chosen addr) |
 
 New test = sequence (`uvm_sequence #(ualink_upli_orignator_transaction)`, `randomize() with {...}`),

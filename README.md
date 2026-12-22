@@ -425,7 +425,8 @@ All are under `ualink_upli_top`:
 "orignator" is how the code spells it. `upli_completer_interface[n]` is wired to
 `upli_orignator_interface[n]` and carries the same signals, so one of the two is enough.
 In `upli_p2p_test` only A sends requests, so B0 and A1 show the handshake and
-`*_credit_init_done` but no credits, requests or responses.
+`*_credit_init_done` but no credits, requests or responses. Use `upli_b2a_test` or
+`upli_bidir_test` to see traffic there.
 
 #### Signal directions
 
@@ -483,6 +484,8 @@ B1 (`rd_rsp_tag` / `wr_rsp_tag`), then A0 (`rd_rsp_tag` / `wr_rsp_tag`).
 | `upli_parity_drop_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | One control parity error on link A0 puts the receiving agent in Drop Mode: nothing of the next Write and Read gets through (`+PARITY_SIG=<n>` picks the signal, default 2 = `ReqParity`) <!-- [parity] --> |
 | `upli_spec_rules_test` | `upli_one_req_seq` | Reads at chosen addresses and lengths with the number of RdRsp beats worked out by hand from spec 2.8; AtomicR/AtomicNR; a Write Message of every type (spec table 2-7) with 1..4 beats, each followed by a Read; on links A0 and B1 all AuthTags are 0 and every data beat is there <!-- [spec-fix] --> |
 | `upli_vc_credit_test` | `upli_sb_rand_seq` with random VC and credit kind | Random traffic on Pool and VC credits, half of the Reads at any DW address. B's responses have VC credits only; A's link has so few of both kinds that a RdRsp has to mix them. Every beat has a credit of the kind it names, and that credit comes back (`+NUM_TXNS=<n>`, default 64) <!-- [spec-fix] --> |
+| `upli_b2a_test` | `upli_sb_rand_seq` on B's originator | Only B sends: random Writes/Reads B → A → B over links B0 and A1, answered from A's memory. Data checked by scoreboard `sb_b2a`, credits on both links by `upli_credit_init_checker`; nothing goes from A to B and B's memory stays empty (`+NUM_TXNS=<n>`, default 64, 16..2000; above 1000 also set `TIMEOUT=100000`). `+SB_CORRUPT=1` changes one byte of A's memory: that run must FAIL with `UPLI_SB` errors <!-- [b2a] --> |
+| `upli_bidir_test` | `upli_sb_rand_seq` on A's and B's originator | A and B send at the same time, with the same tags and addresses in both directions, so a transaction that goes the wrong way gives wrong data. Both scoreboards and all four links are checked, and that the two directions overlapped in time (plusargs as `upli_b2a_test`) <!-- [b2a] --> |
 
 ---
 
@@ -661,6 +664,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Read request, Write request with OrigData beats | Done (`upli_hndshk_test`, `upli_wr_test`, `upli_rd_wr_test`) |
 | Write Message, Reads across 64-byte boundaries, AuthTags 0 | Done (`upli_spec_rules_test`) <!-- [spec-fix] --> |
 | Two accelerators (A, B) joined TL-to-TL | Done — TLM pass-through, not flits yet |
+| Requests from B to A, and both directions at once | Done (`upli_b2a_test`, `upli_bidir_test`) <!-- [b2a] --> |
 | WrRsp / RdRsp credits, response driving, auto response | Done (`upli_p2p_test`) |
 | Senders wait for `*CreditInitDone` (spec 2.6) | Done (`upli_credit_init_test`) — per port and channel, on originators and completers <!-- [credit-init] --> |
 | Credit return after a beat is received | Done (`upli_credit_return_test`, `upli_credit_init_test`) — same port, same Pool bit and VC as the beat (also for Pool credits), up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
