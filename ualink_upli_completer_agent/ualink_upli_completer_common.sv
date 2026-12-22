@@ -165,6 +165,8 @@ task ualink_upli_completer_common::sample_rd_rsp_channel_credit();
       if (mon_ap_en) completer_monitor.comp_mon_ap.write(rd_rsp_credit_h);   // [upli-trace] monitor copy only
     end
     upli_rd_rsp_channel_credit_init_done = `COMP_MON_CB.rd_rsp_credit_init_done;
+    update_credit_init(upli_rd_rsp_channel_credit_init_done, upli_rd_rsp_channel_credit_init_cnt,
+                       upli_rd_rsp_channel_credit_init_complete);   // [credit-init]
   end
 
 endtask: sample_rd_rsp_channel_credit
@@ -223,6 +225,8 @@ task ualink_upli_completer_common::sample_wr_rsp_channel_credit();
 
     end
     upli_wr_rsp_channel_credit_init_done = `COMP_MON_CB.wr_rsp_credit_init_done;
+    update_credit_init(upli_wr_rsp_channel_credit_init_done, upli_wr_rsp_channel_credit_init_cnt,
+                       upli_wr_rsp_channel_credit_init_complete);   // [credit-init]
   end
 
 endtask: sample_wr_rsp_channel_credit

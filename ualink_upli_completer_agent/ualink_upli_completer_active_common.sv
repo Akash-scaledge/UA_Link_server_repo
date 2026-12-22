@@ -21,7 +21,7 @@ class ualink_upli_completer_active_common #(
   ualink_upli_completer_transaction rd_rsp_q[$];
 
   // [credit-ret] one entry per Request / OrigData beat received, per port:
-  //              -1 = Pool credit, 0..3 = VC credit. Given back by drive_*_credits().
+  //              its Pool bit and VC (credit_ret_entry). Given back by drive_*_credits().
   int req_credit_ret_q[`UPLI_MAX_REQ_CREDIT_VLD_WIDTH][$];
   int orig_data_credit_ret_q[`UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH][$];
   extern virtual task track_consumed_credits();
@@ -170,6 +170,7 @@ task ualink_upli_completer_active_common::drive_wr_rsp_channel();
   wait (is_orig_if_handshake_done && is_comp_if_handshake_done);
   forever begin
     if (wr_rsp_q.size() > 0 &&
+        credit_init_ok(upli_wr_rsp_channel_credit_init_complete, wr_rsp_q[0].wr_rsp_port_id) &&   // [credit-init]
         upli_wr_rsp_channel_credit_pool[wr_rsp_q[0].wr_rsp_port_id] > 0) begin
       r = wr_rsp_q.pop_front();
       upli_wr_rsp_channel_credit_pool[r.wr_rsp_port_id]--;
@@ -203,6 +204,7 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
     if (rd_rsp_q.size() > 0 && rd_rsp_q[0].rd_rsp_data.size() == 0)
       rd_rsp_q[0].rd_rsp_data = new[1];
     if (rd_rsp_q.size() > 0 &&
+        credit_init_ok(upli_rd_rsp_channel_credit_init_complete, rd_rsp_q[0].rd_rsp_port_id) &&   // [credit-init]
         upli_rd_rsp_channel_credit_pool[rd_rsp_q[0].rd_rsp_port_id] >= rd_rsp_q[0].rd_rsp_data.size()) begin
       r  = rd_rsp_q.pop_front();
       nb = r.rd_rsp_data.size();
@@ -459,18 +461,18 @@ endfunction: make_response
 
 // ==================================================================
 // [credit-ret] track_consumed_credits: every Request and every OrigData beat
-// received used one credit; queue it to be given back on the same port as the
-// same Pool/VC credit.
+// received used one credit; queue it to be given back on the same port with the
+// beat's Pool bit and VC.
 task ualink_upli_completer_active_common::track_consumed_credits();
   forever begin
     @(`COMP_MON_CB);
     if (cfg.credit_return) begin
       if (`COMP_MON_CB.req_valid === 1'b1)
         req_credit_ret_q[`COMP_MON_CB.req_port_id].push_back(
-          (`COMP_MON_CB.req_pool === 1'b1) ? -1 : int'(`COMP_MON_CB.req_vc));
+          credit_ret_entry(`COMP_MON_CB.req_pool, `COMP_MON_CB.req_vc));   // [credit-init]
       if (`COMP_MON_CB.orig_data_vld === 1'b1)
         orig_data_credit_ret_q[`COMP_MON_CB.orig_data_port_id].push_back(
-          (`COMP_MON_CB.orig_data_pool === 1'b1) ? -1 : int'(`COMP_MON_CB.orig_data_vc));
+          credit_ret_entry(`COMP_MON_CB.orig_data_pool, `COMP_MON_CB.orig_data_vc));   // [credit-init]
     end
   end
 endtask: track_consumed_credits

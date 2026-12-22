@@ -23,6 +23,7 @@ class upli_sb_rand_test extends upli_p2p_test;
 
   int unsigned num_txns   = 64;
   bit          sb_corrupt = 0;
+  bit          rand_vc    = 0;   // [credit-init] random ReqVC (upli_credit_init_test)
 
   function new(string name = "upli_sb_rand_test", uvm_component parent = null);
     super.new(name, parent);
@@ -70,6 +71,7 @@ class upli_sb_rand_test extends upli_p2p_test;
 
     seq = upli_sb_rand_seq::type_id::create("seq");
     seq.num_txns = num_txns;
+    seq.rand_vc  = rand_vc;
     seq.start(m_env.upli_env.upli_orignator_agent[0].orig_sequencer);
     `uvm_info("UPLI_SB_TEST", $sformatf("A queued %0d Writes and %0d Reads for B", seq.n_wr, seq.n_rd), UVM_LOW)
 

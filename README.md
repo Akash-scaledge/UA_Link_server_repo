@@ -139,6 +139,10 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
    no beat or credit moves until all four are high.
 3. **Initial credits** (spec 2.6) — the completer releases Request and OrigData credits on port 0
    (up to 4 per cycle, `*Num` = value+1) and then asserts `*CreditInitDone[0]`.
+   A sender waits, per port and per channel, until `*CreditInitDone` was high for
+   `cfg.credit_init_done_cycles` clocks in a row (default 2; the spec asks for more than 1), then
+   ignores the signal until reset. A Read waits for the Request channel; a Write/Atomic for Request
+   and OrigData; a WrRsp / RdRsp for its own channel. <!-- [credit-init] -->
 4. **Request** — the originator sends only when it holds a credit: a Read needs 1 Request credit,
    a Write/Atomic needs 1 Request credit + `ReqNumBeats+1` OrigData credits.
 5. **OrigData** — beat 0 in the same cycle as `ReqVld`, remaining beats back to back,
@@ -370,6 +374,7 @@ Useful signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` —
 | `upli_credit_return_test` | `upli_hndshk_seq` + `upli_wr_seq` | 16 Reads + 16 Writes A → B → A with only 2 Request credits per link (`+NUM_PAIRS=<n>`); passes only if every agent returns its credits |
 | `upli_mem_wr_rd_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | Writes A → B, reads them back, checks every byte against B's memory model; partial byte-enable overwrites keep the old bytes; a never-written block reads as the fill value (`+NUM_PAIRS=<n>`, default 8) <!-- [mem-model] --> |
 | `upli_sb_rand_test` | `upli_sb_rand_seq` | Random Writes/Reads A → B → A over a 1 KB window (overlapping, partial byte enables, 1..4 beats, many outstanding); all data checked by the scoreboard (`+NUM_TXNS=<n>`, default 64). `+SB_CORRUPT=1` changes one byte of B's memory behind the scoreboard: that run must FAIL with `UPLI_SB` errors <!-- [upli-sb] --> |
+| `upli_credit_init_test` | `upli_sb_rand_seq` with a random VC per request | On links A0 and B1, for all four channels: no beat before `*CreditInitDone` was high for 2 clocks, and every Pool credit comes back with the VC of the beat that used it (`+NUM_TXNS=<n>`, default 64). `+NO_INIT_WAIT=1` turns the wait off: that run must FAIL with `UPLI_CREDIT_INIT` errors <!-- [credit-init] --> |
 
 ---
 
@@ -523,6 +528,8 @@ The base test creates four config objects. Each is a `ualink_upli_cust_config` w
 | `max_number_of_pool_wr_rsp_credit[port]` | WrRsp pool credits an originator releases |
 | `max_number_of_pool_rd_rsp_credit[port]` | RdRsp pool credits an originator releases (one per data beat) |
 | `auto_response` | completer answers every request it receives (set on `m_cfg_b.comp_cfg[0]` for A → B) |
+| `wait_credit_init_done` | sender waits for `*CreditInitDone` before its first beat (default 1). 0 breaks spec 2.6; only for negative tests <!-- [credit-init] --> |
+| `credit_init_done_cycles` | clocks in a row `*CreditInitDone` must be high (default 2; a smaller value is treated as 2) |
 | `mem` | completer only: byte-addressed memory answering reads (`fill_byte`, `fill_random`, `read_byte`, `write_byte`, `clear`) <!-- [mem-model] --> |
 | `bifurgation_mode` | `UPLI_BIF_X4_1` (1 port, default), `X2_2`, `X1_4` |
 | `max_number_of_vc_*_credit[port][vc]` | per-VC credits (not used yet) |
@@ -541,7 +548,8 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Read request, Write request with OrigData beats | Done (`upli_hndshk_test`, `upli_wr_test`, `upli_rd_wr_test`) |
 | Two accelerators (A, B) joined TL-to-TL | Done — TLM pass-through, not flits yet |
 | WrRsp / RdRsp credits, response driving, auto response | Done (`upli_p2p_test`) |
-| Credit return after a beat is received | Done (`upli_credit_return_test`) — same port, same Pool/VC, up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
+| Senders wait for `*CreditInitDone` (spec 2.6) | Done (`upli_credit_init_test`) — per port and channel, on originators and completers <!-- [credit-init] --> |
+| Credit return after a beat is received | Done (`upli_credit_return_test`, `upli_credit_init_test`) — same port, same Pool bit and VC as the beat (also for Pool credits), up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
 | Completer memory model (write then read back) | Done (`upli_mem_wr_rd_test`) — byte-addressed, per accelerator, `cfg.mem`; atomics do not change memory yet <!-- [mem-model] --> |
 | Write/read data integrity scoreboard, tag / one-response checks | Done (`upli_sb_rand_test`; also active in every other test) — reference memory, RdRsp checked on the target and requester links, forwarding check, end-of-test memory compare <!-- [upli-sb] --> |
 | Transaction log | Done — always written: `sim/upli_A2B.log`, `sim/upli_B2A.log` (see section 4) |

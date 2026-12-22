@@ -31,6 +31,7 @@ package ualink_upli_env_pkg;
   `include "upli_mem_wr_rd_test.sv"       // [mem-model] after upli_p2p_test and upli_mem_seqs
   `include "upli_sb_seqs.sv"              // [upli-sb] random overlapping writes/reads
   `include "upli_sb_rand_test.sv"         // [upli-sb] after upli_p2p_test, upli_mem_seqs, upli_sb_seqs
+  `include "upli_credit_init_test.sv"     // [credit-init] after upli_sb_rand_test
 
 endpackage: ualink_upli_env_pkg
 

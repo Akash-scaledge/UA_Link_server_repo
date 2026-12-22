@@ -182,6 +182,8 @@ task ualink_upli_orignator_common::sample_req_channel_credit();
 
     end
     upli_req_channel_credit_init_done = `ORIG_MON_CB.req_credit_init_done;
+    update_credit_init(upli_req_channel_credit_init_done, upli_req_channel_credit_init_cnt,
+                       upli_req_channel_credit_init_complete);   // [credit-init]
   end // forever
 
 endtask: sample_req_channel_credit
@@ -241,6 +243,8 @@ task ualink_upli_orignator_common::sample_orig_data_channel_credit();
 
     end
     upli_orig_data_channel_credit_init_done = `ORIG_MON_CB.orig_data_credit_init_done;
+    update_credit_init(upli_orig_data_channel_credit_init_done, upli_orig_data_channel_credit_init_cnt,
+                       upli_orig_data_channel_credit_init_complete);   // [credit-init]
   end // forever
 
 endtask: sample_orig_data_channel_credit

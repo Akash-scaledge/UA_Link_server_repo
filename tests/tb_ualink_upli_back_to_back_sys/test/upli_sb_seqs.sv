@@ -6,7 +6,7 @@
 //   window, queued back to back (many outstanding), so the scoreboard sees
 //   overlapping writes, partial byte enables and reads of every age.
 //   Each request gets its own tag: tag_base, tag_base+1, ... (mod 2048).
-//   Port 0, Pool credit, 64-byte aligned addresses, 1..4 beats.
+//   Port 0, VC 0 (or random, rand_vc), Pool credit, 64-byte aligned addresses, 1..4 beats.
 // ----------------------------------------------------------------------------
 class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction);
 
@@ -18,6 +18,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
   int unsigned wr_pct      = 50;    // % of requests that are Writes
   int unsigned partial_pct = 50;    // % of Writes with random byte enables
   int unsigned tag_base    = 0;
+  bit          rand_vc     = 0;     // [credit-init] 1 = random ReqVC per request, 0 = VC 0
 
   int unsigned n_wr, n_rd;
 
@@ -29,6 +30,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
     bit          is_wr, partial;
     int unsigned nb, blk, tag;
     bit [`UPLI_MAX_REQ_ADDR_WIDTH-1:0] addr;
+    bit [1:0]    vc;
 
     for (int k = 0; k < num_txns; k++) begin
       is_wr   = ($urandom_range(99, 0) < wr_pct);
@@ -37,6 +39,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
       if (nb > num_blocks) nb = num_blocks;
       blk     = $urandom_range(num_blocks - nb, 0);
       addr    = base_addr + 64 * blk;
+      vc      = rand_vc ? $urandom_range(3, 0) : 0;
       tag     = (tag_base + k) % (2 ** `UPLI_MAX_REQ_TAG_WIDTH);
 
       req = ualink_upli_orignator_transaction::type_id::create($sformatf("req_%0d", k));
@@ -48,7 +51,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
               req_cmd                  == UPLI_CMD_WRITE;
               req_tag                  == local::tag;
               req_port_id              == 0;
-              req_vc                   == 0;
+              req_vc                   == local::vc;
               req_pool                 == 1;
               req_addr                 == local::addr;
               req_num_beats            == local::nb - 1;
@@ -56,7 +59,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
               req_attr                 == 8'h00;
               orig_data_vld            == 1;
               orig_data_port_id        == 0;
-              orig_data_vc             == 0;
+              orig_data_vc             == local::vc;
               orig_data_pool           == 1;
               orig_data_error          == 0;
               orig_data.size()         == local::nb;
@@ -71,7 +74,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
               req_cmd                  == UPLI_CMD_READ;
               req_tag                  == local::tag;
               req_port_id              == 0;
-              req_vc                   == 0;
+              req_vc                   == local::vc;
               req_pool                 == 1;
               req_addr                 == local::addr;
               req_len                  == local::nb*16 - 1;

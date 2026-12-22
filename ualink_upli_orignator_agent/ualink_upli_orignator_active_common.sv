@@ -33,7 +33,7 @@ class ualink_upli_orignator_active_common #(
   ualink_upli_orignator_transaction upli_rd_rsp_credit_q[$];
 
   // [credit-ret] one entry per WrRsp / RdRsp beat received, per port:
-  //              -1 = Pool credit, 0..3 = VC credit. Given back by drive_*_rsp_credits().
+  //              its Pool bit and VC (credit_ret_entry). Given back by drive_*_rsp_credits().
   int wr_rsp_credit_ret_q[`UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH][$];
   int rd_rsp_credit_ret_q[`UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH][$];
   extern virtual task track_consumed_credits();
@@ -158,6 +158,9 @@ task ualink_upli_orignator_active_common::async_init_signals();
   `ORIG_DRV_CB.orig_data_vld         <= 1'b0;
   `ORIG_DRV_CB.wr_rsp_credit_vld     <= '0;
   `ORIG_DRV_CB.rd_rsp_credit_vld     <= '0;
+  // [credit-init] low until the initial credits are out, also after a second reset
+  `ORIG_DRV_CB.wr_rsp_credit_init_done <= '0;
+  `ORIG_DRV_CB.rd_rsp_credit_init_done <= '0;
 endtask: async_init_signals
 
 // ==================================================================
@@ -449,6 +452,13 @@ endtask: drive_rd_rsp_credits
 // ==================================================================
 function bit ualink_upli_orignator_active_common::check_credit_to_send_req(ualink_upli_orignator_transaction xact);
 
+  // [credit-init] spec 2.6: nothing is sent on a port before the initial credit
+  // release of the channel is complete. A Read needs the Request channel; a Write
+  // or Atomic also needs the OrigData channel, because its beat 0 goes with ReqVld.
+  if (!credit_init_ok(upli_req_channel_credit_init_complete, xact.req_port_id)) return 0;
+  if (!xact.is_read_cmd() &&
+      !credit_init_ok(upli_orig_data_channel_credit_init_complete, xact.req_port_id)) return 0;
+
   // read request only need request channel credit
   if(xact.is_read_cmd()) begin
     // If request use pool credit then check pool credits
@@ -589,18 +599,18 @@ endtask: collect_rd_responses
 
 // ==================================================================
 // [credit-ret] track_consumed_credits: every WrRsp and every RdRsp beat received
-// used one credit; queue it to be given back on the same port as the same
-// Pool/VC credit.
+// used one credit; queue it to be given back on the same port with the beat's
+// Pool bit and VC.
 task ualink_upli_orignator_active_common::track_consumed_credits();
   forever begin
     @(`ORIG_MON_CB);
     if (cfg.credit_return) begin
       if (`ORIG_MON_CB.wr_rsp_vld === 1'b1)
         wr_rsp_credit_ret_q[`ORIG_MON_CB.wr_rsp_port_id].push_back(
-          (`ORIG_MON_CB.wr_rsp_pool === 1'b1) ? -1 : int'(`ORIG_MON_CB.wr_rsp_vc));
+          credit_ret_entry(`ORIG_MON_CB.wr_rsp_pool, `ORIG_MON_CB.wr_rsp_vc));   // [credit-init]
       if (`ORIG_MON_CB.rd_rsp_vld === 1'b1)
         rd_rsp_credit_ret_q[`ORIG_MON_CB.rd_rsp_port_id].push_back(
-          (`ORIG_MON_CB.rd_rsp_pool === 1'b1) ? -1 : int'(`ORIG_MON_CB.rd_rsp_vc));
+          credit_ret_entry(`ORIG_MON_CB.rd_rsp_pool, `ORIG_MON_CB.rd_rsp_vc));   // [credit-init]
     end
   end
 endtask: track_consumed_credits
