@@ -24,7 +24,7 @@ class upli_hndshk_seq extends uvm_sequence #(ualink_upli_orignator_transaction);
           req_port_id              == 0;        // X4_1 bifurcation -> port 0
           req_vc                   == 0;
           req_pool                 == 1;        // Pool credit (released by completer)
-          req_addr[1:0]            == 2'b00;    // DW aligned
+          req_addr[5:0]            == 6'd0;     // [spec-fix] one 64-byte block: 1 RdRsp beat, no 256-byte crossing
           req_len                  == 6'd15;    // 16 DW = 64 bytes
           req_num_beats            == 0;        // reads carry no OrigData
           req_attr                 == 8'hFF;    // read byte enables: all

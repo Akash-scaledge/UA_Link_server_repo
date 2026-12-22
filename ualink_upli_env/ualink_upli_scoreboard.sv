@@ -13,8 +13,10 @@
 //     - every Request gets exactly one response, with the request's tag
 //       (a response with no outstanding request of that tag is an error,
 //       so a second response for the same request is caught)
-//     - response type: Read/AtomicR -> RdRsp, everything else -> WrRsp
-//     - RdRsp beats: count = bytes/64 (1..4), RdRspOffset 0,1,2..,
+//     - response type: Read/AtomicR -> RdRsp, everything else -> WrRsp; a Write
+//       Message as its type in ReqMetaData says [spec-fix]
+//     - a Request does not cross a 256-byte boundary (spec 2.7.4) [spec-fix]
+//     - RdRsp beats: count = 64-byte blocks the Read touches, RdRspOffset 0,1,2..,
 //       RdRspLast on the last beat only, RdRspNumBeats the same on all beats
 //     - OrigData beats: count = ReqNumBeats+1, OrigDataOffset, OrigDataLast
 //     - status OKAY, no data error, response src/dst IDs = request dst/src
@@ -53,6 +55,7 @@ class ualink_upli_sb_item;
   bit [63:0] addr;
   int        len;         // ReqLen field
   int        num_beats;   // ReqNumBeats field
+  int        meta;        // ReqMetaData field [spec-fix]
   int        bytes;       // (ReqLen+1)*4
   int        exp_beats;   // write: OrigData beats, read: RdRsp beats
   bit        has_data;    // ReqCmd[5]: OrigData follows
@@ -137,19 +140,25 @@ class ualink_upli_sb_link;
     r.num_beats = int'(t.req_num_beats);
     r.bytes     = (r.len + 1) * 4;
     r.has_data  = t.req_cmd[5];
-    r.is_rd     = t.is_read_cmd() || (t.req_cmd == UPLI_CMD_ATOMIC_RETURN);
+    r.is_rd     = t.expects_rd_rsp();   // [spec-fix] also some Write Messages
+    r.meta      = int'(t.req_meta_data);
     r.src_id    = int'(t.req_src_phys_acc_id);
     r.dst_id    = int'(t.req_dst_phys_acc_id);
     r.port      = int'(t.req_port_id);
     r.vc        = int'(t.req_vc);
     r.pool      = t.req_pool;
     if (r.is_rd) begin
-      r.exp_beats = (r.bytes + 63) / 64;
-      if (r.exp_beats < 1) r.exp_beats = 1;
-      if (r.exp_beats > 4) r.exp_beats = 4;
+      // [spec-fix] last minus first 64-byte block touched; worked out here on its own,
+      // not with rd_rsp_beats() of the completer. AtomicR and Write Message: 1 beat.
+      r.exp_beats = 1;
+      if (t.is_read_cmd()) r.exp_beats = int'(((r.addr + r.bytes - 1) >> 6) - (r.addr >> 6)) + 1;
     end else
       r.exp_beats = r.has_data ? r.num_beats + 1 : 0;
     n_req++;
+    // [spec-fix] once per Request: the target link carries the same one again
+    if (is_req_side && (t.req_cmd inside {UPLI_CMD_READ, UPLI_CMD_WRITE, UPLI_CMD_WRITE_FULL}) &&
+        (r.addr >> 8) != ((r.addr + r.bytes - 1) >> 8))
+      sb.link_err(this, $sformatf("256-BYTE BOUNDARY: %s with %0d byte(s) crosses it (spec 2.7.4)", r.id_s(), r.bytes));
 
     if (!outst.exists(r.tag)) outst[r.tag] = {};
     if (outst[r.tag].size() > 0) sb.dup_tag(this, r, outst[r.tag][0]);
@@ -434,6 +443,7 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
     if (s.cmd       != r.cmd)       d.push_back($sformatf("Cmd 0x%02h -> 0x%02h", s.cmd, r.cmd));
     if (s.addr      != r.addr)      d.push_back($sformatf("Addr 0x%0h -> 0x%0h", s.addr, r.addr));
     if (s.len       != r.len)       d.push_back($sformatf("ReqLen %0d -> %0d", s.len, r.len));
+    if (s.meta      != r.meta)      d.push_back($sformatf("ReqMetaData 0x%02h -> 0x%02h", s.meta, r.meta));   // [spec-fix]
     if (s.num_beats != r.num_beats) d.push_back($sformatf("ReqNumBeats %0d -> %0d", s.num_beats, r.num_beats));
     if (s.data.size() != r.data.size())
       d.push_back($sformatf("%0d -> %0d write data beat(s)", s.data.size(), r.data.size()));
@@ -482,6 +492,10 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
     e.tag   = s.tag;
     e.addr  = s.addr;
     e.beats = s.exp_beats;
+    if (s.cmd == 'h2A) begin   // [spec-fix] answer to a Write Message: not memory data
+      repeat (e.beats) begin e.data.push_back('0); e.known.push_back('0); end
+      return e;
+    end
     for (int b = 0; b < e.beats; b++) begin
       d = '0;
       k = '0;

@@ -163,6 +163,7 @@ task ualink_upli_orignator_active_common::async_init_signals();
   `ORIG_DRV_CB.orig_clk_req          <= 1'b0;
   `ORIG_DRV_CB.orig_clk_ack          <= 1'b0;
   `ORIG_DRV_CB.req_valid             <= 1'b0;
+  `ORIG_DRV_CB.req_auth_tag          <= '0;   // [spec-fix] 0 whenever ReqVld is 0
   `ORIG_DRV_CB.orig_data_vld         <= 1'b0;
   `ORIG_DRV_CB.wr_rsp_credit_vld     <= '0;
   `ORIG_DRV_CB.rd_rsp_credit_vld     <= '0;
@@ -257,7 +258,7 @@ task ualink_upli_orignator_active_common::drive_req_channel();
 
     if (upli_req_q[current_tdm_val].size() > 0) begin
       xact = upli_req_q[current_tdm_val].pop_front();
-      if (xact.is_write_cmd() || xact.is_atomic_cmd()) begin
+      if (xact.has_orig_data()) begin   // [spec-fix] also Write Message
         if(upli_req_data_q[current_tdm_val] == null) begin
           if (check_credit_to_send_req(xact)) begin
             upli_req_data_q[current_tdm_val] = xact;
@@ -288,7 +289,8 @@ task ualink_upli_orignator_active_common::drive_req_channel();
       `ORIG_DRV_CB.req_asi             <= xact.req_asi &
                                           ( {`UPLI_MAX_REQ_ASI_WIDTH{1'b1}} >>
                                            (`UPLI_MAX_REQ_ASI_WIDTH - cfg.req_asi_width ));
-      `ORIG_DRV_CB.req_auth_tag        <= xact.req_auth_tag &
+      // [spec-fix] 0 unless Authorization is active
+      `ORIG_DRV_CB.req_auth_tag        <= !cfg.auth_active ? '0 : xact.req_auth_tag &
                                           ( {`UPLI_MAX_REQ_AUTH_TAG_WIDTH{1'b1}} >>
                                            (`UPLI_MAX_REQ_AUTH_TAG_WIDTH - cfg.req_auth_tag_width) );
       `ORIG_DRV_CB.req_src_phys_acc_id <= xact.req_src_phys_acc_id &
@@ -328,7 +330,7 @@ task ualink_upli_orignator_active_common::drive_req_channel();
       `ORIG_DRV_CB.req_vld_parity      <= 1'b1 ^ parity_inj(UPLI_PAR_REQ_VLD);   // [parity]
       `ORIG_DRV_CB.req_addr_parity     <= req_addr_parity(xact) ^ parity_inj(UPLI_PAR_REQ_ADDR);
       `ORIG_DRV_CB.req_parity          <= req_ctrl_parity(xact) ^ parity_inj(UPLI_PAR_REQ);
-      if (xact.is_write_cmd() || xact.is_atomic_cmd()) begin
+      if (xact.has_orig_data()) begin   // [spec-fix] also Write Message
         // [orig-data] write/atomic: OrigData beat 0 goes out with ReqVld
         drive_orig_data_beats(xact);
         upli_req_data_q[current_tdm_val] = null;
@@ -336,6 +338,7 @@ task ualink_upli_orignator_active_common::drive_req_channel();
       else begin
         @(`ORIG_DRV_CB);
         `ORIG_DRV_CB.req_valid           <= 1'b0;
+        `ORIG_DRV_CB.req_auth_tag        <= '0;     // [spec-fix]
         `ORIG_DRV_CB.req_vld_parity      <= 1'b0;   // [parity]
       end
       xact = null;
@@ -371,12 +374,11 @@ endtask: drive_orig_data_channel
 
 // ==================================================================
 task ualink_upli_orignator_active_common::drive_wr_rsp_credits();
-  // [p2p] Releases cfg.max_number_of_pool_wr_rsp_credit[0] Pool credits on port 0,
-  // then WrRspCreditInitDone[0].
+  // [p2p] Releases cfg.max_number_of_pool_wr_rsp_credit[0] Pool credits and
+  // [spec-fix] cfg.max_number_of_vc_wr_rsp_credit[0][vc] VC credits on port 0, then WrRspCreditInitDone[0].
   // [credit-ret] Then gives back one WrRsp credit per WrRsp received, on the same
   // port and as the same Pool/VC credit, up to 4 per port per cycle.
-  int remaining;
-  int n;
+  int init_q[$];   // [spec-fix] initial credits still to be released
   bit [`UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH-1:0]       vld;
   bit [`UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH-1:0]       pool;
   bit [`UPLI_MAX_WR_RSP_CREDIT_PORT0_VC_WIDTH-1:0]  vc[`UPLI_MAX_WR_RSP_CREDIT_VLD_WIDTH];
@@ -384,15 +386,18 @@ task ualink_upli_orignator_active_common::drive_wr_rsp_credits();
 
   wait (is_orig_if_handshake_done == 1);   // these credits travel on the Orig->Comp connection
   @(`ORIG_DRV_CB);
-  remaining = cfg.max_number_of_pool_wr_rsp_credit[0];
-  while (remaining > 0) begin
-    n = (remaining > 4) ? 4 : remaining;   // *Num is 2 bits = value+1
-    vc     = '{default: 2'd0};   // [parity] all ports are driven, never X
-    num    = '{default: 2'd0};
-    num[0] = n - 1;
-    drive_wr_rsp_credit_bus(4'b0001, 4'b0001, vc, num);
+  // [spec-fix] first the Pool credits, then the VC credits of VC 0..3
+  repeat (cfg.max_number_of_pool_wr_rsp_credit[0]) init_q.push_back(credit_ret_entry(1'b1, 2'd0));
+  for (int v = 0; v < 2**`UPLI_MAX_REQ_VC_WIDTH; v++)
+    repeat (cfg.max_number_of_vc_wr_rsp_credit[0][v]) init_q.push_back(credit_ret_entry(1'b0, v));
+  vld  = '0;                   // [parity] all ports are driven, never X
+  pool = '0;
+  vc   = '{default: 2'd0};
+  num  = '{default: 2'd0};
+  while (init_q.size() > 0) begin
+    next_credit_return(init_q, vld[0], pool[0], vc[0], num[0]);   // up to 4 per clock
+    drive_wr_rsp_credit_bus(vld, pool, vc, num);
     @(`ORIG_DRV_CB);
-    remaining -= n;
   end
   vc  = '{default: 2'd0};
   num = '{default: 2'd0};
@@ -414,12 +419,11 @@ endtask: drive_wr_rsp_credits
 
 // ==================================================================
 task ualink_upli_orignator_active_common::drive_rd_rsp_credits();
-  // [p2p] Releases cfg.max_number_of_pool_rd_rsp_credit[0] Pool credits on port 0,
-  // then RdRspCreditInitDone[0].
+  // [p2p] Releases cfg.max_number_of_pool_rd_rsp_credit[0] Pool credits and
+  // [spec-fix] cfg.max_number_of_vc_rd_rsp_credit[0][vc] VC credits on port 0, then RdRspCreditInitDone[0].
   // [credit-ret] Then gives back one RdRsp credit per RdRsp beat received, on the
   // same port and as the same Pool/VC credit, up to 4 per port per cycle.
-  int remaining;
-  int n;
+  int init_q[$];   // [spec-fix] initial credits still to be released
   bit [`UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH-1:0]       vld;
   bit [`UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH-1:0]       pool;
   bit [`UPLI_MAX_RD_RSP_CREDIT_PORT0_VC_WIDTH-1:0]  vc[`UPLI_MAX_RD_RSP_CREDIT_VLD_WIDTH];
@@ -427,15 +431,18 @@ task ualink_upli_orignator_active_common::drive_rd_rsp_credits();
 
   wait (is_orig_if_handshake_done == 1);   // these credits travel on the Orig->Comp connection
   @(`ORIG_DRV_CB);
-  remaining = cfg.max_number_of_pool_rd_rsp_credit[0];
-  while (remaining > 0) begin
-    n = (remaining > 4) ? 4 : remaining;   // *Num is 2 bits = value+1
-    vc     = '{default: 2'd0};   // [parity] all ports are driven, never X
-    num    = '{default: 2'd0};
-    num[0] = n - 1;
-    drive_rd_rsp_credit_bus(4'b0001, 4'b0001, vc, num);
+  // [spec-fix] first the Pool credits, then the VC credits of VC 0..3
+  repeat (cfg.max_number_of_pool_rd_rsp_credit[0]) init_q.push_back(credit_ret_entry(1'b1, 2'd0));
+  for (int v = 0; v < 2**`UPLI_MAX_REQ_VC_WIDTH; v++)
+    repeat (cfg.max_number_of_vc_rd_rsp_credit[0][v]) init_q.push_back(credit_ret_entry(1'b0, v));
+  vld  = '0;                   // [parity] all ports are driven, never X
+  pool = '0;
+  vc   = '{default: 2'd0};
+  num  = '{default: 2'd0};
+  while (init_q.size() > 0) begin
+    next_credit_return(init_q, vld[0], pool[0], vc[0], num[0]);   // up to 4 per clock
+    drive_rd_rsp_credit_bus(vld, pool, vc, num);
     @(`ORIG_DRV_CB);
-    remaining -= n;
   end
   vc  = '{default: 2'd0};
   num = '{default: 2'd0};
@@ -460,13 +467,13 @@ function bit ualink_upli_orignator_active_common::check_credit_to_send_req(ualin
 
   // [credit-init] spec 2.6: nothing is sent on a port before the initial credit
   // release of the channel is complete. A Read needs the Request channel; a Write
-  // or Atomic also needs the OrigData channel, because its beat 0 goes with ReqVld.
+  // (also a Write Message) or Atomic also needs the OrigData channel, because its beat 0 goes with ReqVld.
   if (!credit_init_ok(upli_req_channel_credit_init_complete, xact.req_port_id)) return 0;
-  if (!xact.is_read_cmd() &&
+  if (xact.has_orig_data() &&
       !credit_init_ok(upli_orig_data_channel_credit_init_complete, xact.req_port_id)) return 0;
 
   // read request only need request channel credit
-  if(xact.is_read_cmd()) begin
+  if(!xact.has_orig_data()) begin   // [spec-fix] same rule as drive_req_channel
     // If request use pool credit then check pool credits
     if(xact.is_req_pool()) begin
       if(upli_req_channel_credit_pool[xact.req_port_id] > 0) begin
@@ -519,11 +526,14 @@ task ualink_upli_orignator_active_common::drive_orig_data_beats(ualink_upli_orig
   bit [`UPLI_MAX_ORIG_DATA_OFFSET_WIDTH-1:0] offset;
   bit last, err;
   nbeats = xact.orig_data.size();
+  // [spec-fix] a Write Message without content still has its beats, all zeros (table 2-7)
+  if (nbeats == 0 && xact.is_write_message_cmd()) nbeats = xact.req_num_beats + 1;
 
   if (nbeats == 0) begin
     `uvm_error("UPLI_ORIG_DATA", $sformatf("Write/Atomic ReqTag=0x%0h has no OrigData beats; only the Request is driven", xact.req_tag))
     @(`ORIG_DRV_CB);
     `ORIG_DRV_CB.req_valid <= 1'b0;
+    `ORIG_DRV_CB.req_auth_tag <= '0;       // [spec-fix]
     `ORIG_DRV_CB.req_vld_parity <= 1'b0;   // [parity]
     return;
   end
@@ -531,7 +541,7 @@ task ualink_upli_orignator_active_common::drive_orig_data_beats(ualink_upli_orig
     `uvm_warning("UPLI_ORIG_DATA", $sformatf("ReqTag=0x%0h: ReqNumBeats=%0d (=%0d beats) but %0d OrigData beats given", xact.req_tag, xact.req_num_beats, xact.req_num_beats+1, nbeats))
 
   for (int b = 0; b < nbeats; b++) begin
-    data   = xact.orig_data[b];
+    data   = (b < xact.orig_data.size()) ? xact.orig_data[b] : '0;   // [spec-fix]
     be     = (b < xact.orig_data_byte_en.size()) ? xact.orig_data_byte_en[b] : {64{1'b1}};
     offset = b;
     last   = (b == nbeats-1);
@@ -556,6 +566,7 @@ task ualink_upli_orignator_active_common::drive_orig_data_beats(ualink_upli_orig
     @(`ORIG_DRV_CB);
     if (b == 0) begin                                 // Request is a single beat
       `ORIG_DRV_CB.req_valid      <= 1'b0;
+      `ORIG_DRV_CB.req_auth_tag   <= '0;              // [spec-fix]
       `ORIG_DRV_CB.req_vld_parity <= 1'b0;            // [parity]
     end
   end

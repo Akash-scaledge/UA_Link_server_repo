@@ -137,20 +137,31 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
 1. **Reset** — `upli_resetn` low for 100 ns, de-asserted on a clock edge.
 2. **Connection handshake** (spec 4.3) — `OrigClkReq`→`CompClkAck` and `CompClkReq`→`OrigClkAck`;
    no beat or credit moves until all four are high.
-3. **Initial credits** (spec 2.6) — the completer releases Request and OrigData credits on port 0
-   (up to 4 per cycle, `*Num` = value+1) and then asserts `*CreditInitDone[0]`.
+3. **Initial credits** (spec 2.6) — the completer releases Request and OrigData credits on port 0,
+   first Pool credits, then VC credits <!-- [spec-fix] --> (up to 4 per cycle, `*Num` = value+1), and then asserts `*CreditInitDone[0]`.
    A sender waits, per port and per channel, until `*CreditInitDone` was high for
    `cfg.credit_init_done_cycles` clocks in a row (default 2; the spec asks for more than 1), then
    ignores the signal until reset. A Read waits for the Request channel; a Write/Atomic for Request
    and OrigData; a WrRsp / RdRsp for its own channel. <!-- [credit-init] -->
 4. **Request** — the originator sends only when it holds a credit: a Read needs 1 Request credit,
-   a Write/Atomic needs 1 Request credit + `ReqNumBeats+1` OrigData credits.
+   a Write/Write Message/Atomic needs 1 Request credit + `ReqNumBeats+1` OrigData credits.
+   `ReqAuthTag` (and the AuthTags of the responses) is driven as 0, also between beats, unless
+   `cfg.auth_active = 1`. <!-- [spec-fix] -->
 5. **OrigData** — beat 0 in the same cycle as `ReqVld`, remaining beats back to back,
-   `OrigDataOffset` 0,1,2,3 and `OrigDataLast` on the final beat.
-6. **Response credits** — each originator releases WrRsp and RdRsp credits on port 0 and asserts
+   `OrigDataOffset` 0,1,2,3 and `OrigDataLast` on the final beat. Every command with `ReqCmd[5] = 1`
+   has data, Write Messages too; one given no `orig_data` is sent with all-zero beats. <!-- [spec-fix] -->
+6. **Response credits** — each originator releases WrRsp and RdRsp credits (Pool, then VC) on port 0 and asserts
    `WrRspCreditInitDone[0]` / `RdRspCreditInitDone[0]`.
 7. **Responses** — a completer drives WrRsp (1 beat, 1 credit) and RdRsp (all beats back to back,
    `RdRspOffset`, `RdRspLast`, one credit per beat).
+   <!-- [spec-fix] --> A Read gets one RdRsp beat per 64-byte block it touches (spec 2.8): 8 bytes at
+   address 60 are 2 beats. AtomicR gets 1. A Write Message is answered as its type in `ReqMetaData`
+   says (spec table 2-7): 0x02 with a RdRsp of one beat, all others with a WrRsp; it does not touch
+   the memory. Vendor defined types (0xF0-0xFF) get a WrRsp; override `expects_rd_rsp()` if yours
+   differ.
+   Each beat uses a Pool credit or a VC credit of its own VC, and `WrRspPool` / `RdRspPool` says which.
+   The Pool bit of the response (with `auto_response`: that of the Request) is the kind used first;
+   the other kind is used when it runs out.
 8. **Memory model** <!-- [mem-model] --> — each completer config has a byte-addressed memory,
    `cfg.mem` (`ualink_upli_mem_model`, `bit [7:0] mem[bit [63:0]]`). With `auto_response = 1`
    a Write/WriteFull stores every OrigData byte whose byte enable is 1 at
@@ -165,11 +176,11 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
    monitor and the target link from the peer app completer monitor. It is always on and checks:
    - **Tags and responses**, on each link: every Request gets exactly one response with its tag
      (a response with no outstanding request of that tag is an error, so a second response is
-     caught); Read/AtomicR get a RdRsp, everything else a WrRsp; RdRsp beat count (bytes/64,
-     1..4), `RdRspOffset`, `RdRspLast`, `RdRspNumBeats`; OrigData beat count, offset and last;
+     caught); Read/AtomicR get a RdRsp, everything else a WrRsp (a Write Message as its type says);
+     no Read or Write crosses a 256-byte boundary <!-- [spec-fix] -->; RdRsp beat count (64-byte blocks touched), `RdRspOffset`, `RdRspLast`, `RdRspNumBeats`; OrigData beat count, offset and last;
      status OKAY; no data error; response Src/Dst IDs are the request's Dst/Src.
    - **Forwarding**: each Request on the target link equals the one sent on the requester link
-     (command, address, length, beats, byte enables, enabled data bytes).
+     (command, address, length, beats, `ReqMetaData`, byte enables, enabled data bytes).
    - **Data integrity**: a reference memory takes each Write's enabled bytes (requester's data)
      when the Write reaches the target, in the target's order. When a Read reaches the target its
      expected data is taken from the reference memory (never-written bytes = the memory's fill
@@ -285,7 +296,7 @@ A0           400.000 TL-A->AppA  WrRsp       01b  OKAY (WRITE)      000000000002
 | `Bytes` | request size in bytes = (`ReqLen`+1) × 4 |
 | `Beats` | number of 64-byte data beats (`-` = no data) |
 | `P` | UPLI port number. Always `0` today: the VIP supports a single port (X4_1) only |
-| `VC` | which credit the transaction used: `pool` = shared pool credit, `vc<n>` = credit of virtual channel *n*. Always `pool` today, because the initial credits are pool credits |
+| `VC` | which credit the transaction used: `pool` = shared pool credit, `vc<n>` = credit of virtual channel *n*. |
 | `CrdLeft` | credits the **sender** has left after this transaction, per channel: `Req` = request credits, `Dat` = OrigData credits, `WrRsp`, `RdRsp`. On a credit line: the balance after the new credits were added |
 | `Lat(ns)` | responses only: time from the Request to the response's last beat, on this link |
 | `Data (hex)` | the data, 4 dwords per line, DW0 (lowest address) first. `(D0)` marks the first line of beat 0; a 64-byte beat takes 4 lines. Write data lines end with `be=` and the 16 byte enables of the 16 bytes on that line (bit 0 = first byte) |
@@ -470,6 +481,8 @@ B1 (`rd_rsp_tag` / `wr_rsp_tag`), then A0 (`rd_rsp_tag` / `wr_rsp_tag`).
 | `upli_credit_init_test` | `upli_sb_rand_seq` with a random VC per request | On links A0 and B1, for all four channels: no beat before `*CreditInitDone` was high for 2 clocks, and every Pool credit comes back with the VC of the beat that used it (`+NUM_TXNS=<n>`, default 64). `+NO_INIT_WAIT=1` turns the wait off: that run must FAIL with `UPLI_CREDIT_INIT` errors <!-- [credit-init] --> |
 | `upli_parity_test` | `upli_sb_rand_seq`, then `upli_mem_wr_seq` + `upli_mem_rd_seq` | Clean random traffic without a parity error, then each of the 20 parity signals is inverted once: exactly one `UPLI_PARITY` error, for that signal, from the agent receiving it; a data or byte enable error poisons only its own beat. The provoked errors are printed as UVM_INFO, so a pass is still `UVM_ERROR : 0` <!-- [parity] --> |
 | `upli_parity_drop_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | One control parity error on link A0 puts the receiving agent in Drop Mode: nothing of the next Write and Read gets through (`+PARITY_SIG=<n>` picks the signal, default 2 = `ReqParity`) <!-- [parity] --> |
+| `upli_spec_rules_test` | `upli_one_req_seq` | Reads at chosen addresses and lengths with the number of RdRsp beats worked out by hand from spec 2.8; AtomicR/AtomicNR; a Write Message of every type (spec table 2-7) with 1..4 beats, each followed by a Read; on links A0 and B1 all AuthTags are 0 and every data beat is there <!-- [spec-fix] --> |
+| `upli_vc_credit_test` | `upli_sb_rand_seq` with random VC and credit kind | Random traffic on Pool and VC credits, half of the Reads at any DW address. B's responses have VC credits only; A's link has so few of both kinds that a RdRsp has to mix them. Every beat has a credit of the kind it names, and that credit comes back (`+NUM_TXNS=<n>`, default 64) <!-- [spec-fix] --> |
 
 ---
 
@@ -504,8 +517,8 @@ class upli_my_seq extends uvm_sequence #(ualink_upli_orignator_transaction);
             req_cmd       == UPLI_CMD_READ;   // see ualink_upli_enum_pkg
             req_port_id   == 0;               // only port 0 has credits today
             req_vc        == 0;
-            req_pool      == 1;               // pool credits are released
-            req_addr[1:0] == 2'b00;           // DW aligned
+            req_pool      == 1;               // 0 needs max_number_of_vc_*_credit
+            req_addr[5:0] == 6'd0;            // 64-byte aligned: 1 RdRsp beat [spec-fix]
             req_len       == 6'd15;           // DWs = value+1 -> 64 bytes
             req_num_beats == 0;               // reads carry no OrigData
             orig_data.size()         == 0;
@@ -521,7 +534,8 @@ endclass
 ```
 
 For a **Write** use `UPLI_CMD_WRITE`, set `req_num_beats` = beats−1, `req_len` = beats×16−1,
-keep the address inside one 256-byte block, and give `orig_data` and `orig_data_byte_en`
+keep the whole request inside one 256-byte block (the scoreboard reports `256-BYTE BOUNDARY`
+otherwise), and give `orig_data` and `orig_data_byte_en`
 one entry per beat — see `upli_wr_seq.sv`.
 
 | Command | `req_cmd` | Data beats |
@@ -630,7 +644,8 @@ The base test creates four config objects. Each is a `ualink_upli_cust_config` w
 | `parity_err_inj[signal]` | sending agent: *n* = invert this parity signal on the *n*-th beat from now, once (default 0) |
 | `mem` | completer only: byte-addressed memory answering reads (`fill_byte`, `fill_random`, `read_byte`, `write_byte`, `clear`) <!-- [mem-model] --> |
 | `bifurgation_mode` | `UPLI_BIF_X4_1` (1 port, default), `X2_2`, `X1_4` |
-| `max_number_of_vc_*_credit[port][vc]` | per-VC credits (not used yet) |
+| `max_number_of_vc_*_credit[port][vc]` | VC credits released at start-up, next to the Pool credits; `*` as in the four rows for Pool credits above. Default 0. Without Pool credits, give every VC in use enough for its largest burst <!-- [spec-fix] --> |
+| `auth_active` | 1 = this agent drives the AuthTag of the transaction; 0 (default) = AuthTags are 0 <!-- [spec-fix] --> |
 | `*_width` | active signal widths (masked when driving) |
 
 Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
@@ -642,8 +657,9 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Feature | Status |
 |---|---|
 | Connection handshake (both directions) | Done |
-| Request + OrigData initial credits, `*CreditInitDone` (port 0, pool) | Done |
+| Request + OrigData initial credits, `*CreditInitDone` (port 0) | Done — Pool and VC credits (`upli_vc_credit_test`) <!-- [spec-fix] --> |
 | Read request, Write request with OrigData beats | Done (`upli_hndshk_test`, `upli_wr_test`, `upli_rd_wr_test`) |
+| Write Message, Reads across 64-byte boundaries, AuthTags 0 | Done (`upli_spec_rules_test`) <!-- [spec-fix] --> |
 | Two accelerators (A, B) joined TL-to-TL | Done — TLM pass-through, not flits yet |
 | WrRsp / RdRsp credits, response driving, auto response | Done (`upli_p2p_test`) |
 | Senders wait for `*CreditInitDone` (spec 2.6) | Done (`upli_credit_init_test`) — per port and channel, on originators and completers <!-- [credit-init] --> |

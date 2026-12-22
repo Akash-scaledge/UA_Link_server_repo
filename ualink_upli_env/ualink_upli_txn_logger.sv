@@ -336,7 +336,8 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     r.pool     = t.req_pool;
     r.vc       = t.req_vc;
     r.has_be   = 1;
-    r.is_rd    = t.is_read_cmd() || (t.req_cmd == UPLI_CMD_ATOMIC_RETURN);   // answered with RdRsp
+    r.is_rd    = t.expects_rd_rsp();   // answered with RdRsp [spec-fix]
+    if (t.is_write_message_cmd()) r.bytes = r.beats * 64;   // [spec-fix] its ReqLen is no length
 
     if (!consume(key("Req", r.port, r.pool, r.vc)))
       r.notes.push_back("NO CREDIT: Request sent with no Request credit left");

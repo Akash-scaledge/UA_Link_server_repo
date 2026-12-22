@@ -40,34 +40,40 @@ class ualink_upli_config extends uvm_object;
   // [parity] error injection, sender side: n = invert this parity signal on the n-th
   //          beat (or credit release) sent from now on, once. 0 = no injection.
   int unsigned parity_err_inj[UPLI_PAR_NUM];
+  // [spec-fix] 1 = Authorization is active: this agent drives the AuthTag of the
+  //            transaction. 0 = it drives ReqAuthTag / WrRspAuthTag / RdRspAuthTag
+  //            as 0 (spec tables 2-2, 2-8, 2-11).
+  bit auth_active = 0;
   // [mem-model] byte-addressed memory behind this completer. With auto_response
   //             = 1, Writes are stored here and Reads are answered from here.
   //             Tests / scoreboards can peek: cfg.mem.read_byte(addr, written)
   ualink_upli_mem_model mem;
 
+  // [spec-fix] Initial credits per channel, [port] for Pool and [port][vc] for VC
+  //            credits. Both kinds are released, on port 0; 0 = none of that kind.
   // Maximum number of Request credit to send by Completer to Originator
   int unsigned max_number_of_pool_request_cmd_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH];
 
   // Maximum number of Request credit to send by Completer to Originator
-  int unsigned max_number_of_vc_request_cmd_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0][`UPLI_MAX_REQ_VC_WIDTH-1:0];
+  int unsigned max_number_of_vc_request_cmd_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0][(2**`UPLI_MAX_REQ_VC_WIDTH)-1:0];
 
   // Maximum number of Orignator Data credit to send by Completer to Originator
   int unsigned max_number_of_pool_orig_data_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0];
 
   // Maximum number of Orignator Data credit to send by Completer to Originator
-  int unsigned max_number_of_vc_orig_data_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0][`UPLI_MAX_REQ_VC_WIDTH-1:0];
+  int unsigned max_number_of_vc_orig_data_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0][(2**`UPLI_MAX_REQ_VC_WIDTH)-1:0];
 
   // Maximum number of Write response credit to send by Originator to Completer.
   int unsigned max_number_of_pool_wr_rsp_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0];
 
   // Maximum number of Write response credit to send by Originator to Completer.
-  int unsigned max_number_of_vc_wr_rsp_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0][`UPLI_MAX_REQ_VC_WIDTH-1:0];
+  int unsigned max_number_of_vc_wr_rsp_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0][(2**`UPLI_MAX_REQ_VC_WIDTH)-1:0];
 
   // Maximum number of Read response credit to send by Originator to Completer.
   int unsigned max_number_of_pool_rd_rsp_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0];
 
   // Maximum number of Read response credit to send by Originator to Completer.
-  int unsigned max_number_of_vc_rd_rsp_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0][`UPLI_MAX_REQ_VC_WIDTH-1:0];
+  int unsigned max_number_of_vc_rd_rsp_credit[`UPLI_MAX_REQ_PORT_ID_WIDTH-1:0][(2**`UPLI_MAX_REQ_VC_WIDTH)-1:0];
 
   // Number of VC per port enabled
   int num_of_vc;
@@ -185,6 +191,7 @@ function void ualink_upli_config::do_copy(uvm_object rhs);
   parity_check = cfg_rhs.parity_check;                         // [parity]
   parity_drop_mode = cfg_rhs.parity_drop_mode;
   parity_err_inj = cfg_rhs.parity_err_inj;
+  auth_active = cfg_rhs.auth_active;                           // [spec-fix]
   max_number_of_pool_request_cmd_credit = cfg_rhs.max_number_of_pool_request_cmd_credit;
   max_number_of_pool_orig_data_credit = cfg_rhs.max_number_of_pool_orig_data_credit;
   max_number_of_pool_wr_rsp_credit = cfg_rhs.max_number_of_pool_wr_rsp_credit;
