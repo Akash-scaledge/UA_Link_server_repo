@@ -42,6 +42,7 @@ class ualink_p2p_fwd_req_seq extends uvm_sequence #(ualink_upli_orignator_transa
       req.orig_data_vc        = c.orig_data_vc;
       req.orig_data_pool      = c.orig_data_pool;
       req.orig_data_error     = c.orig_data_error;
+      req.orig_data_beat_err  = c.orig_data_beat_err;   // [parity] poison stays on its beat
       req.orig_data           = c.orig_data;
       req.orig_data_byte_en   = c.orig_data_byte_en;
       `uvm_info("TL_P2P", $sformatf("%s forwards Req Cmd=0x%0h Tag=0x%0h (%0d data beat(s)) to the peer accelerator",
@@ -87,6 +88,7 @@ class ualink_p2p_fwd_rsp_seq extends uvm_sequence #(ualink_upli_completer_transa
         req.rd_rsp_num_beats       = o.rd_rsp_num_beats;
         req.rd_rsp_status          = o.rd_rsp_status;
         req.rd_rsp_data_error      = o.rd_rsp_data_error;
+        req.rd_rsp_data_beat_err   = o.rd_rsp_data_beat_err;   // [parity]
         req.rd_rsp_vc              = o.rd_rsp_vc;
         req.rd_rsp_pool            = o.rd_rsp_pool;
         req.rd_rsp_data            = o.rd_rsp_data;

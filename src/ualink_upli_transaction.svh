@@ -50,6 +50,9 @@ class ualink_upli_transaction extends uvm_sequence_item;
   rand bit [`UPLI_MAX_ORIG_DATA_OFFSET_WIDTH-1:0]           orig_data_offset;
   rand bit                                                  orig_data_last;
   rand bit                                                  orig_data_error;
+  // [parity] bit b = beat b is poisoned. When not 0 it is driven as OrigDataError of
+  //          each beat; when 0, orig_data_error is driven on every beat.
+  bit [3:0]                                                 orig_data_beat_err;
   rand bit [`UPLI_MAX_ORIG_DATA_VC_WIDTH-1:0]               orig_data_vc;
   rand bit                                                  orig_data_pool;
 
@@ -66,7 +69,7 @@ class ualink_upli_transaction extends uvm_sequence_item;
   bit [`UPLI_MAX_ORIG_DATA_CREDIT_PORT3_NUM_WIDTH-1:0]      orig_data_credit_port3_num;
 
   bit                                                       orig_data_vld_parity;
-  bit                                                       orig_data_parity;
+  bit [`UPLI_MAX_ORIG_DATA_PARITY_WIDTH-1:0]                orig_data_parity;   // [parity] was 1 bit
   bit                                                       orig_data_byte_en_parity;
   bit                                                       orig_data_fields_parity;
   bit                                                       orig_data_credit_vld_parity;
@@ -117,6 +120,8 @@ class ualink_upli_transaction extends uvm_sequence_item;
   rand bit [`UPLI_MAX_RD_RSP_OFFSET_WIDTH-1:0]              rd_rsp_offset;
   rand bit                                                  rd_rsp_last;
   rand bit                                                  rd_rsp_data_error;
+  // [parity] same as orig_data_beat_err, for RdRspDataError
+  bit [3:0]                                                 rd_rsp_data_beat_err;
   rand bit [`UPLI_MAX_RD_RSP_VC_WIDTH-1:0]                  rd_rsp_vc;
   rand bit                                                  rd_rsp_pool;
 
@@ -133,7 +138,7 @@ class ualink_upli_transaction extends uvm_sequence_item;
   bit [`UPLI_MAX_RD_RSP_CREDIT_PORT3_NUM_WIDTH-1:0]         rd_rsp_credit_port3_num;
 
   bit                                                       rd_rsp_vld_parity;
-  bit                                                       rd_rsp_data_parity;
+  bit [`UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH-1:0]              rd_rsp_data_parity;   // [parity] was 1 bit
   bit                                                       rd_rsp_parity;
   bit                                                       rd_rsp_credit_vld_parity;
   bit                                                       rd_rsp_credit_parity;
@@ -223,6 +228,7 @@ function void ualink_upli_transaction::do_copy(uvm_object rhs);
   orig_data_offset  = rhs_.orig_data_offset;
   orig_data_last    = rhs_.orig_data_last;
   orig_data_error   = rhs_.orig_data_error;
+  orig_data_beat_err = rhs_.orig_data_beat_err;   // [parity]
   orig_data_vc      = rhs_.orig_data_vc;
   orig_data_pool    = rhs_.orig_data_pool;
 
@@ -291,6 +297,7 @@ function void ualink_upli_transaction::do_copy(uvm_object rhs);
   rd_rsp_offset   = rhs_.rd_rsp_offset;
   rd_rsp_last     = rhs_.rd_rsp_last;
   rd_rsp_data_error = rhs_.rd_rsp_data_error;
+  rd_rsp_data_beat_err = rhs_.rd_rsp_data_beat_err;   // [parity]
   rd_rsp_vc       = rhs_.rd_rsp_vc;
   rd_rsp_pool     = rhs_.rd_rsp_pool;
 

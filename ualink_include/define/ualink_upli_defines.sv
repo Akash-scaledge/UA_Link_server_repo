@@ -113,6 +113,11 @@
   `define UPLI_MAX_ORIG_DATA_WIDTH 512
 `endif
 
+// [parity] one even parity bit per 64 data bits (spec tables 2-8, 2-14)
+`ifndef UPLI_MAX_ORIG_DATA_PARITY_WIDTH
+  `define UPLI_MAX_ORIG_DATA_PARITY_WIDTH (`UPLI_MAX_ORIG_DATA_WIDTH/64)
+`endif // UPLI_MAX_ORIG_DATA_PARITY_WIDTH
+
 `ifndef UPLI_MAX_ORIG_DATA_OFFSET_WIDTH
   `define UPLI_MAX_ORIG_DATA_OFFSET_WIDTH 2
 `endif
@@ -268,6 +273,11 @@
 `ifndef UPLI_MAX_RD_RSP_DATA_WIDTH
   `define UPLI_MAX_RD_RSP_DATA_WIDTH 512
 `endif
+
+// [parity] one even parity bit per 64 data bits (spec tables 2-8, 2-14)
+`ifndef UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH
+  `define UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH (`UPLI_MAX_RD_RSP_DATA_WIDTH/64)
+`endif // UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH
 
 `ifndef UPLI_MAX_RD_RSP_STATUS_WIDTH
   `define UPLI_MAX_RD_RSP_STATUS_WIDTH 4

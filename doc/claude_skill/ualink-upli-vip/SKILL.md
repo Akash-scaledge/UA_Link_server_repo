@@ -132,6 +132,14 @@ Key fields: `max_number_of_pool_request_cmd_credit[port]`, `max_number_of_pool_o
    outstanding tag = warning (`dup_tag_is_error`), because older seqs use random tags. Completer
    `monitor_common` now publishes WrRsp, RdRsp (per beat), Req/OrigData credits on `comp_mon_ap`.
 
+10. Parity (`[parity]`): all 20 signals driven with the beat by `*_active_common` (`drive_*_credit_bus()`
+   for credits, all 4 ports driven) and checked by the receiving agent in `*_common::rx_parity_errs()` /
+   `check_parity()`; field lists are those of the spec 2.7 tables (no `*Pool`, ReqASI, AuthTag). Error =
+   `uvm_error` ID `UPLI_PARITY` (monitor copy only). Data Error: beat poisoned per beat
+   (`orig_data_beat_err` / `rd_rsp_data_beat_err`, copied by the p2p fwd seqs). Control Error: Drop Mode
+   per agent until reset (`drop_mode`, `rx_drop()`). cfg: `parity_check`, `parity_drop_mode`,
+   `parity_err_inj[UPLI_PAR_*] = n` (sender inverts the n-th one, once). No Isolation Mode.
+
 Commands: Read 0x03, Write 0x28, WriteFull 0x29, WriteMessage 0x2A, AtomicR 0x30, AtomicNR 0x32.
 `ReqLen` = DWs−1; `ReqNumBeats` = beats−1; `ReqCmd[5]=1` means OrigData follows.
 
@@ -161,6 +169,8 @@ Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `up
 | `upli_credit_return_test` | 16 Reads + 16 Writes A→B→A on 2 Req / 2 OrigData / 1 WrRsp / 1 RdRsp credits per link (`+NUM_PAIRS=<n>`) |
 | `upli_sb_rand_test` | random overlapping Writes/Reads (partial BE, 1..4 beats, many outstanding, unique tags) checked by the scoreboard (`+NUM_TXNS=<n>`, default 64). `+SB_CORRUPT=1` pokes B's memory: run must FAIL with `UPLI_SB` errors (scoreboard self-test). Seq: `upli_sb_rand_seq` |
 | `upli_credit_init_test` | `upli_sb_rand_test` traffic with random VCs; `upli_credit_init_checker` on links A0/B1 (signals only): no beat before `*CreditInitDone` was high 2 clocks, Pool credits returned with the beat's VC. `+NO_INIT_WAIT=1` must FAIL with `UPLI_CREDIT_INIT` errors (self-test) |
+| `upli_parity_test` | clean traffic, then each of the 20 parity signals inverted once: exactly one `UPLI_PARITY` error, right signal and receiver; data errors poison only beat 1. `upli_parity_catcher` turns provoked errors into UVM_INFO, so pass = 0 errors |
+| `upli_parity_drop_test` | one control parity error on A0 -> receiver in Drop Mode, nothing passes after it (`+PARITY_SIG=<n>`, default 2) |
 | `upli_mem_wr_rd_test` | write then read back through B's memory, every byte checked; partial-BE overwrites; unwritten block reads fill; peeks B's memory (`+NUM_PAIRS=<n>`, default 8). Seqs: `upli_mem_wr_seq` / `upli_mem_rd_seq` (chosen addr) |
 
 New test = sequence (`uvm_sequence #(ualink_upli_orignator_transaction)`, `randomize() with {...}`),
@@ -189,7 +199,6 @@ Known limitations:
 - `ualink_upli_env` hard-codes interface indices (all originator agents → if 0, completers → if 1).
 - Memory model: atomics do not change memory; beat b always maps to `(ReqAddr & ~63) + 64*b` (per-beat
   `OrigDataOffset` is not used); RdRsp beat count is still bytes/64 even for unaligned reads.
-- No parity driven.
 - Scoreboard: no ordering rules checked (responses may come in any order); atomics not modelled.
 - TL TX transactor: uncompressed **response** FTYPE set to 0x1 (must be 0x2); `data_64B` never
   allocated; POOL copied from UPLI ReqPool (must come from TL credit management); RD/WR derived

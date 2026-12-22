@@ -68,6 +68,7 @@ endtask: start
 
 // ==================================================================
 task ualink_upli_completer_monitor_common::update_on_reset();
+  super.update_on_reset();   // [parity] was missing: leaves Drop Mode, clears the credit counters
 endtask: update_on_reset
 
 // ==================================================================

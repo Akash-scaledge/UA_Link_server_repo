@@ -66,7 +66,7 @@ interface ualink_upli_orignator_interface (input bit upli_clk, input bit upli_re
   logic [`UPLI_MAX_ORIG_DATA_CREDIT_PORT2_NUM_WIDTH -1:0] orig_data_credit_port2_num;
   logic [`UPLI_MAX_ORIG_DATA_CREDIT_PORT3_NUM_WIDTH -1:0] orig_data_credit_port3_num;
   logic                                                   orig_data_vld_parity;
-  logic                                                   orig_data_parity;
+  logic [`UPLI_MAX_ORIG_DATA_PARITY_WIDTH -1:0]           orig_data_parity;   // [parity] was 1 bit
   logic                                                   orig_data_byte_en_parity;
   logic                                                   orig_data_fields_parity;
   logic                                                   orig_data_credit_vld_parity;
@@ -127,7 +127,7 @@ interface ualink_upli_orignator_interface (input bit upli_clk, input bit upli_re
   logic [`UPLI_MAX_RD_RSP_CREDIT_PORT2_NUM_WIDTH -1:0]    rd_rsp_credit_port2_num;
   logic [`UPLI_MAX_RD_RSP_CREDIT_PORT3_NUM_WIDTH -1:0]    rd_rsp_credit_port3_num;
   logic                                                   rd_rsp_vld_parity;
-  logic                                                   rd_rsp_data_parity;
+  logic [`UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH -1:0]         rd_rsp_data_parity;   // [parity] was 1 bit
   logic                                                   rd_rsp_parity;
   logic                                                   rd_rsp_credit_vld_parity;
   logic                                                   rd_rsp_credit_parity;
