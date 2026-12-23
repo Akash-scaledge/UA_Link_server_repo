@@ -67,6 +67,7 @@ class ualink_upli_sb_item;
   int        rsp_num_beats;               // RdRspNumBeats of beat 0
   bit [`UPLI_MAX_ORIG_DATA_WIDTH-1:0]     data[$];
   bit [(`UPLI_MAX_ORIG_DATA_WIDTH/8)-1:0] be[$];
+  bit [3:0]  err;                         // [tl-flit] beats with OrigDataError / RdRspDataError
   string     notes[$];                    // problems found while assembling
 
   function string cmd_s();
@@ -187,6 +188,7 @@ class ualink_upli_sb_link;
     if (int'(t.orig_data_offset) != b)
       sb.link_err(this, $sformatf("BEAT ORDER: %s OrigData beat %0d has OrigDataOffset %0d",
                                   r.id_s(), b, t.orig_data_offset));
+    if (b < 4) r.err[b] = t.orig_data_error;   // [tl-flit]
     if (t.orig_data_error)
       sb.link_err(this, $sformatf("DATA ERROR: %s OrigDataError set on beat %0d", r.id_s(), b));
     if (t.orig_data_last && r.data.size() < r.exp_beats)
@@ -259,6 +261,7 @@ class ualink_upli_sb_link;
     if (int'(t.rd_rsp_num_beats) != rsp.rsp_num_beats)
       rsp.notes.push_back($sformatf("NUM BEATS: beat %0d has RdRspNumBeats %0d, beat 0 had %0d",
                                     b, t.rd_rsp_num_beats, rsp.rsp_num_beats));
+    if (b < 4) rsp.err[b] = t.rd_rsp_data_error;   // [tl-flit]
     if (t.rd_rsp_data_error)
       rsp.notes.push_back($sformatf("DATA ERROR: RdRspDataError set on beat %0d", b));
     if (int'(t.rd_rsp_status) != rsp.status)
@@ -429,7 +432,7 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
       s = r;
     end
     // the requester's version is what memory must end up holding
-    if (s.cmd inside {'h28, 'h29}) apply_write(s);
+    if (s.cmd inside {'h28, 'h29}) apply_write(s, r.err);
     if (s.is_rd) begin
       if (!exp_rd.exists(s.tag)) exp_rd[s.tag] = {};
       exp_rd[s.tag].push_back(snapshot(s));
@@ -451,6 +454,7 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
     for (int b = 0; b < nb; b++) begin
       if (s.be[b] != r.be[b])
         d.push_back($sformatf("beat %0d ByteEn 0x%016h -> 0x%016h", b, s.be[b], r.be[b]));
+      if (b < 4 && r.err[b]) continue;   // [tl-flit] poisoned: the TL replaces its bytes (spec 5.3)
       bad = 0;
       for (int i = 0; i < BB; i++)
         if (s.be[b][i] && s.data[b][8*i +: 8] != r.data[b][8*i +: 8]) begin
@@ -466,13 +470,16 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
                        s.id_s(), req_link_name, s.t / 1ns, tgt_link_name, r.t / 1ns, d[i]));
   endfunction
 
-  // store the enabled bytes of a write in the reference memory
-  protected function void apply_write(ualink_upli_sb_item s);
+  // store the enabled bytes of a write in the reference memory; the bytes of a beat
+  // that arrived poisoned are not known any more [tl-flit]
+  protected function void apply_write(ualink_upli_sb_item s, bit [3:0] err);
     bit [(`UPLI_MAX_ORIG_DATA_WIDTH/8)-1:0] be;
     foreach (s.data[b]) begin
       be = (b < s.be.size()) ? s.be[b] : '1;
       for (int i = 0; i < BB; i++)
-        if (be[i]) begin
+        if (be[i] && b < 4 && err[b])
+          ref_mem.delete(beat_base(s.addr, b) + i);
+        else if (be[i]) begin
           ref_mem[beat_base(s.addr, b) + i] = s.data[b][8*i +: 8];
           n_bytes_written++;
         end
@@ -550,7 +557,7 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
     nb = (rsp.data.size() < e.beats) ? rsp.data.size() : e.beats;
     for (int b = 0; b < nb; b++)
       for (int i = 0; i < BB; i++) begin
-        if (!e.known[b][i]) continue;
+        if (!e.known[b][i] || (b < 4 && rsp.err[b])) continue;   // [tl-flit] poisoned beat
         got = rsp.data[b][8*i +: 8];
         exp = e.data[b][8*i +: 8];
         if (l.is_req_side) n_bytes_checked++;

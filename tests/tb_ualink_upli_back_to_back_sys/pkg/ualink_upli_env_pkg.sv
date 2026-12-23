@@ -23,8 +23,6 @@ package ualink_upli_env_pkg;
   `include "upli_wr_test.sv"
   `include "upli_hndshk_seq.sv"
   `include "upli_hndshk_test.sv"
-
-  `include "upli_rd_wr_test.sv"   // after all sequences
   `include "upli_p2p_test.sv"         // [p2p] after all sequences
   `include "upli_credit_return_test.sv"   // [credit-ret] after upli_p2p_test
   `include "upli_mem_seqs.sv"             // [mem-model] write/read at a chosen address
@@ -32,9 +30,13 @@ package ualink_upli_env_pkg;
   `include "upli_sb_seqs.sv"              // [upli-sb] random overlapping writes/reads
   `include "upli_sb_rand_test.sv"         // [upli-sb] after upli_p2p_test, upli_mem_seqs, upli_sb_seqs
   `include "upli_credit_init_test.sv"     // [credit-init] after upli_sb_rand_test
+
+  `include "upli_rd_wr_test.sv"   // after all sequences
   `include "upli_parity_test.sv"          // [parity] after upli_sb_rand_test
   `include "upli_spec_rules_test.sv"      // [spec-fix] after upli_credit_init_test
   `include "upli_b2a_test.sv"             // [b2a] after upli_credit_init_test: upli_b2a_test, upli_bidir_test
+  `include "ualink_tl_unit_tests.sv"        // [tl-flit] TL blocks without UPLI agents
+  `include "ualink_tl_flit_tests.sv"        // [tl-flit] after upli_p2p_test, upli_mem_seqs, upli_sb_seqs
 
 endpackage: ualink_upli_env_pkg
 
