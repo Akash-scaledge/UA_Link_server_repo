@@ -1,0 +1,41 @@
+`ifndef UALINK_DL_PKG_SV
+`define UALINK_DL_PKG_SV
+
+// ----------------------------------------------------------------------------
+// UALink Data Link layer VIP, Release 1.
+// Compile after ualink_upli_pkg.sv and ualink_tl_pkg.sv.
+// Files are found through the +incdir+ paths of the Makefile.
+// ----------------------------------------------------------------------------
+package ualink_dl_pkg;
+
+  `include "uvm_macros.svh"
+  import uvm_pkg::*;
+
+  import ualink_tl_pkg::*;
+
+  // src/
+  `include "ualink_dl_types.sv"
+  `include "ualink_dl_config.sv"
+  `include "ualink_dl_tl_flit.sv"
+  `include "ualink_dl_flit.sv"
+  `include "ualink_dl_worker.sv"
+
+  // ualink_dl_env/
+  `include "ualink_dl_coverage.sv"
+  `include "ualink_dl_tx_checker.sv"
+
+  // ualink_dl_tx_agent/
+  `include "ualink_dl_tl_adapter.sv"
+  `include "ualink_dl_packer.sv"
+  `include "ualink_dl_tx_agent.sv"
+
+  // ualink_dl_rx_agent/
+  `include "ualink_dl_rx_gate.sv"
+  `include "ualink_dl_unpacker.sv"
+  `include "ualink_dl_rx_agent.sv"
+
+  `include "ualink_dl_env.sv"
+
+endpackage: ualink_dl_pkg
+
+`endif // UALINK_DL_PKG_SV

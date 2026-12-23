@@ -1,0 +1,100 @@
+`ifndef UALINK_DL_TX_AGENT_SV
+`define UALINK_DL_TX_AGENT_SV
+
+// ----------------------------------------------------------------------------
+// Transmit path of one endpoint:
+//   tl_export -> tl_in_fifo -> adapter -> tl_tx_fifo -> packer -> dl_ap
+//
+// It has no sequencer or driver, because Release 1 has no pins.
+// ----------------------------------------------------------------------------
+class ualink_dl_tx_agent extends uvm_component;
+
+  `uvm_component_utils(ualink_dl_tx_agent)
+
+  ualink_dl_config cfg;
+
+  uvm_analysis_export #(ualink_tl_transaction) tl_export;     // from the TL
+  uvm_analysis_port   #(ualink_dl_flit)        dl_ap;         // to the PL
+  uvm_analysis_port   #(ualink_dl_tl_flit)     accepted_ap;   // TL Flits given to the packer
+
+  uvm_tlm_analysis_fifo #(ualink_tl_transaction) tl_in_fifo;  // unbounded, never blocks the TL
+  uvm_tlm_fifo          #(ualink_dl_tl_flit)     tl_tx_fifo;  // bounded
+  ualink_dl_tl_adapter                           adapter;
+  ualink_dl_packer                               packer;
+
+  // watches the fill level of tl_in_fifo
+  protected uvm_analysis_imp #(ualink_tl_transaction, ualink_dl_tx_agent) m_level_imp;
+  protected bit m_warned;
+  protected bit m_overflowed;
+  int unsigned  max_tl_in_level;
+
+  function new(string name = "ualink_dl_tx_agent", uvm_component parent = null);
+    super.new(name, parent);
+    tl_export   = new("tl_export", this);
+    dl_ap       = new("dl_ap", this);
+    accepted_ap = new("accepted_ap", this);
+    m_level_imp = new("m_level_imp", this);
+  endfunction
+
+  virtual function void build_phase(uvm_phase phase);
+    super.build_phase(phase);
+    if (cfg == null) `uvm_fatal("DL_CFG", "cfg must be set by ualink_dl_env")
+    tl_in_fifo  = new("tl_in_fifo", this);
+    tl_tx_fifo  = new("tl_tx_fifo", this, cfg.tl_tx_fifo_depth);
+    adapter     = ualink_dl_tl_adapter::type_id::create("adapter", this);
+    packer      = ualink_dl_packer::type_id::create("packer", this);
+    adapter.cfg = cfg;
+    packer.cfg  = cfg;
+  endfunction
+
+  virtual function void connect_phase(uvm_phase phase);
+    super.connect_phase(phase);
+    tl_export.connect(tl_in_fifo.analysis_export);
+    tl_in_fifo.put_ap.connect(m_level_imp);
+    adapter.in_port.connect(tl_in_fifo.blocking_get_export);
+    adapter.out_port.connect(tl_tx_fifo.blocking_put_export);
+    packer.in_port.connect(tl_tx_fifo.get_peek_export);
+    tl_tx_fifo.put_ap.connect(accepted_ap);
+    packer.dl_ap.connect(dl_ap);
+  endfunction
+
+  // Called for every item that enters tl_in_fifo. The TL cannot be stalled through
+  // an analysis port, so a high level is reported; the flits are all kept.
+  virtual function void write(ualink_tl_transaction t);
+    int unsigned level = tl_in_fifo.used();
+    if (level > max_tl_in_level) max_tl_in_level = level;
+    if (level >= cfg.tl_in_error_level && !m_overflowed) begin
+      m_overflowed = 1;
+      `uvm_error("DL_OVERFLOW", $sformatf("%0d TL Flits are waiting in tl_in_fifo (limit %0d); the TL sends faster than the link. No flit is lost",
+                                          level, cfg.tl_in_error_level))
+    end
+    else if (level >= cfg.tl_in_warn_level && !m_warned) begin
+      m_warned = 1;
+      `uvm_warning("DL_OVERFLOW", $sformatf("%0d TL Flits are waiting in tl_in_fifo", level))
+    end
+  endfunction
+
+  virtual function bit is_idle();
+    return tl_in_fifo.is_empty() && adapter.is_idle() && tl_tx_fifo.is_empty() && packer.is_idle();
+  endfunction
+
+  virtual function void stop_threads();
+    adapter.stop_thread();
+    packer.stop_thread();
+  endfunction
+
+  virtual function void clear_fifos();
+    tl_in_fifo.flush();
+    tl_tx_fifo.flush();
+    m_warned     = 0;
+    m_overflowed = 0;
+  endfunction
+
+  virtual function void start_threads();
+    adapter.start_thread();
+    packer.start_thread();
+  endfunction
+
+endclass: ualink_dl_tx_agent
+
+`endif // UALINK_DL_TX_AGENT_SV
