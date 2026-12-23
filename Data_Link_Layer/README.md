@@ -54,12 +54,13 @@ The two error tests print the errors they provoke as `UVM_INFO` with the text
 
 ## Verification status
 
-- Not run on VCS yet. This is the first thing to do.
+- `make regress` passes on VCS, as reported by the DL team on 23 December 2026
+  (seed 1 is the default; the logs were not reviewed).
 - All eight tests pass on Verilator 5.054 with UVM 2017-1.0, using a small
   replacement for the TL package.
 - The code elaborates in slang against UVM 1.1d with the TL of this branch.
 - Expected values come from a separate Python model, not from UALink.
-- Please check on VCS: `process::kill()` and restart in `ualink_dl_worker`, the
+- When reading the VCS logs, look first at: `process::kill()` and restart in `ualink_dl_worker`, the
   covergroups, and the `uvm_analysis_imp_decl` classes.
 
 ## Limits of Release 1
