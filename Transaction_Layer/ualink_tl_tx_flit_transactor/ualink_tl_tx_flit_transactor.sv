@@ -1,8 +1,15 @@
 //------------------------------------------------------------------------------
 // TL TX FLIT Transactor
-// Receives ualink_upli_transaction from TL_TX_AGENT/monitor (via uvm_tlm_analysis_fifo)
-// Builds control + data payload, packs into 64B flits 
-// Sends each 64B flit out to DLL via flit_ap 
+//   put(packet) -> request or response queue -> codecs -> 64-byte FLITs -> flit_ap
+//
+//   Once per clock (when the FLITs of the last packet are out) it sends the first
+//   of these that can go:
+//     1. what flow control wants to send: initial credits, credit returns
+//     2. the oldest response or the oldest request that has its TL credits; if
+//        both can go they take turns
+//   Requests and responses have separate queues, so a request that waits for a
+//   credit never blocks a response (that could deadlock two TLs).
+//   All FLITs of a packet are published together, so packets never interleave.
 //------------------------------------------------------------------------------
 `ifndef UALINK_TL_TX_FLIT_TRANSACTOR_SV 
 `define UALINK_TL_TX_FLIT_TRANSACTOR_SV
@@ -11,252 +18,211 @@
 
   `uvm_component_utils(ualink_tl_tx_flit_transactor)
 
-  // Incoming UPLI→TL transactions
-  uvm_tlm_analysis_fifo #(ualink_upli_transaction) upli_fifo;
-
   // Outgoing packed TL flits
   uvm_analysis_port #(ualink_tl_transaction) flit_ap;
 
+  // Set by ualink_tl_core. Without vif only the packing functions can be used.
+  ualink_tl_config              cfg;
+  ualink_tl_credit_mgr          crd;
+  virtual ualink_upli_interface vif;
+
+  protected ualink_tl_packet req_q[$], rsp_q[$];
+  protected int unsigned     busy;            // clocks until the last packet's FLITs are out
+  protected bit              req_was_last;
+
+  // statistics
+  int unsigned n_req, n_rsp, n_pkt_flits;
+
    function new(string name = "ualink_tl_tx_flit_transactor", uvm_component parent = null);
     super.new(name, parent);
-    upli_fifo = new("upli_fifo", this);
     flit_ap   = new("flit_ap",   this);
+  endfunction
+
+  // hand over one request or response; it is sent when its turn and credits come
+  virtual function void put(ualink_tl_packet p);
+    if (p.is_rsp()) rsp_q.push_back(p);
+    else            req_q.push_back(p);
+  endfunction
+
+  virtual function int unsigned num_waiting();
+    return req_q.size() + rsp_q.size();
+  endfunction
+
+  virtual function void reset();
+    req_q.delete();
+    rsp_q.delete();
+    busy         = 0;
+    req_was_last = 0;
   endfunction
 
   //----------------------------------------------------------------------------
   // Run phase:
   //----------------------------------------------------------------------------
   task run_phase(uvm_phase phase);
-    ualink_upli_transaction txn;
-
+    virtual ualink_upli_orignator_interface clk_vif;
+    if (vif == null) return;     // packing functions only (unit test)
+    clk_vif = vif.get_orignator_if(0);
     forever begin
-      upli_fifo.get(txn);         // blocks until monitor writes
-      process_transaction(txn);    
+      @(clk_vif.upli_orignator_mon_cb);   // same clocking event as the UPLI agents
+      if (vif.upli_resetn === 1'b1) one_clock();
     end
   endtask
 
+  protected virtual function void one_clock();
+    logic [255:0] lower;
+    bit           lower_is_msg;
+    if (cfg.fc_enable) crd.tick();
+    if (busy > 0) busy--;
+    if (busy > 0) return;
+    if (cfg.fc_enable && crd.next_flit(lower, lower_is_msg)) begin
+      publish_flit({256'b0, lower}, {1'b0, lower_is_msg});   // upper half: NOP
+      busy = 1;
+      return;
+    end
+    if (req_was_last) begin
+      if (!try_send(rsp_q)) void'(try_send(req_q));
+    end
+    else begin
+      if (!try_send(req_q)) void'(try_send(rsp_q));
+    end
+  endfunction
 
-  //----------------------------------------------------------------------------
-  // Top-level processing
-  //----------------------------------------------------------------------------
-  function void process_transaction(ualink_upli_transaction txn);
+  protected virtual function bit try_send(ref ualink_tl_packet q[$]);
+    ualink_tl_packet p;
+    if (q.size() == 0) return 0;
+    p = q[0];
+    if (!cfg.fc_enable)    p.set_pool(1);
+    else if (!crd.take(p)) return 0;
+    void'(q.pop_front());
+    req_was_last = !p.is_rsp();
+    busy = publish_packet(p);
+    return 1;
+  endfunction
 
-    logic [511:0] flits[];
-    // 1. Build control flit (uncompressed_req)
-    ualink_tl_transaction ctrl_flit = build_control_flit(txn);
+  // Codecs + packer. Returns the number of FLITs published.
+  virtual function int unsigned publish_packet(ualink_tl_packet p);
+    logic [127:0]  field;
+    logic [255:0]  control_half;
+    tl_half_flit_t halves[], marks[];
+    bit            is_msg[];
+    logic [511:0]  flits[], mflits[];
+    field = p.is_rsp() ? {64'b0, ualink_tl_control_codec::encode_rsp(p.rsp)}
+                       : ualink_tl_control_codec::encode_req(p.req);
+    ualink_tl_data_codec::split(p, halves, is_msg);
+    if (!place_control_field(field, p.is_rsp() ? 2 : 4, control_half)) return 0;
+    pack_control_and_data_halves(control_half, halves, flits);
+    // The message indicators take the same path as the halves they belong to.
+    marks = new[is_msg.size()];
+    foreach (marks[i]) marks[i] = is_msg[i];
+    pack_control_and_data_halves('0, marks, mflits);
+    foreach (flits[i]) publish_flit(flits[i], {mflits[i][256], mflits[i][0]});
+    if (p.is_rsp()) n_rsp++;
+    else            n_req++;
+    n_pkt_flits += flits.size();
+    `uvm_info("TL_TX", $sformatf("%s in %0d FLIT(s)", p.convert2string(), flits.size()), UVM_MEDIUM)
+    return flits.size();
+  endfunction
 
-    // 2. Build data payload as dynamic array of 64B flits
-    logic [511:0] data_64B[];
-    build_data_payload(txn, data_64B);
+  protected function void publish_flit(logic [511:0] bits, bit [1:0] msg_ind);
+    ualink_tl_transaction t = ualink_tl_transaction::type_id::create("flit");
+    t.data_64B    = new[1];
+    t.data_64B[0] = bits;
+    t.msg_ind     = msg_ind;
+    flit_ap.write(t);
+  endfunction
 
-    // 3. Insert control into first 64B flit and get final flit array
-    concat_ctrl_and_data(ctrl_flit, data_64B, flits);
+  // ---------------------------------------------------------------------------
+  // TX packing API (UALink 200 Rev 1.0, Sec. 5.1.1 / Table 5-2).
+  // Codec contract: one encoded uncompressed request (128 bits) or response
+  // (64 bits, right-justified), and ordered 256-bit data halves. The data
+  // codec supplies every implied half, including the byte-enable half for
+  // a regular Write. No authentication, messages or coalescing here.
+  // An unused control sector is the all-zero NOP (Sec. 5.9.6).
+  // ---------------------------------------------------------------------------
+  function bit place_control_field(
+      input logic [127:0] encoded_field,
+      input int unsigned field_sectors,
+      output logic [255:0] control_half);
+    control_half = '0;
+    case (field_sectors)
+      4: control_half[255:128] = encoded_field;       // sectors 7:4
+      2: control_half[255:192] = encoded_field[63:0];  // sectors 7:6
+      default: begin
+        `uvm_error("TL_TX_PACK", "Expected a 4-sector request or 2-sector response")
+        return 0;
+      end
+    endcase
+    return 1;
+  endfunction
 
-    // 4. Send each 64B flit out as a ualink_tl_transaction
+  // Place control in the lower half of the first flit. The first data half
+  // goes in the upper half. Subsequent data halves proceed in order. If only
+  // one half remains, swap it into the upper half, leaving a NOP control
+  // half below it. A control-only transaction has a mandatory upper NOP.
+  function void pack_control_and_data_halves(
+      input logic [255:0] control_half,
+      input logic [255:0] data_halves[],
+      output logic [511:0] flits[]);
+    int unsigned n;
+    int unsigned data_index;
+    n = data_halves.size();
+    flits = new[(n + 2) / 2];
+    flits[0] = '0;
+    flits[0][255:0] = control_half;
+    if (n != 0)
+      flits[0][511:256] = data_halves[0];
+
+    data_index = 1;
+    for (int i = 1; i < flits.size(); i++) begin
+      flits[i] = '0;
+      if ((n - data_index) == 1) begin
+        flits[i][511:256] = data_halves[data_index];
+        data_index++;
+      end
+      else begin
+        flits[i][255:0]   = data_halves[data_index];
+        flits[i][511:256] = data_halves[data_index + 1];
+        data_index += 2;
+      end
+    end
+  endfunction
+
+  // One fresh transaction (and allocated single-element array) per flit.
+  // The receiver consumes data_64B[0] on each published object.
+  function void publish_packed_flits(input logic [511:0] flits[]);
+    ualink_tl_transaction out;
     foreach (flits[i]) begin
-      ualink_tl_transaction out = ualink_tl_transaction::type_id::create($sformatf("flit_%0d", i));
-      out.data_64B[i] = flits[i];
-
-   //   if (i == 0)
-   //     out.tl_half_flit_type = tl_ctrl_flit;   // first flit carries control
-   //   else
-   //     out.tl_half_flit_type = tl_data_flit;   // subsequent flits are data
-
+      out = ualink_tl_transaction::type_id::create($sformatf("flit_%0d", i));
+      out.data_64B = new[1];
+      out.data_64B[0] = flits[i];
       flit_ap.write(out);
     end
-
   endfunction
 
-
-  //----------------------------------------------------------------------------
-  // 1. CONTROL FLIT BUILDER
-    // 1. check for  ReqCmd[5:4]: 00=Read, 10=Write, 11=Atomic
-    // 2. check for CLOAD/CWAY values.
-    // 3. TX addr cache for compressed req/resp.
-
-  //----------------------------------------------------------------------------
-  function ualink_tl_transaction build_control_flit(ualink_upli_transaction txn);
-    
-    logic [5:0] cmd = txn.req_cmd;
-    tl_upli_req_cmd_e tl_req_cmd;
-    bit read_write;
-
-    ualink_tl_transaction ctrl;
-    ctrl = ualink_tl_transaction::type_id::create("ctrl");
-    
-    
-    //////////////////////////////////////////////////
-     //Request command when received: 
-    ////////////////////////////////////////////////// 
-    unique case (txn.req_cmd)
-      TL_RD:          tl_req_cmd = TL_RD;
-      TL_WR:          tl_req_cmd = TL_WR;
-      TL_WR_FULL:     tl_req_cmd = TL_WR_FULL;
-      TL_UPLI_WR_MSG: tl_req_cmd = TL_UPLI_WR_MSG;
-      TL_ATOMIC_R:    tl_req_cmd = TL_ATOMIC_R;
-      TL_ATOMIC_NR:   tl_req_cmd = TL_ATOMIC_NR;
-
-      default: begin
-        $error("Unknown TL opcode: %h", txn.req_cmd);
-        tl_req_cmd = TL_RD; 
-      end
-    endcase
-
-  if ( txn.req_vld ) begin // Indicates UPLI req command is received. 
-
-    case (cmd[5:4])
-
-        2'b00, 2'b10, 2'b11: begin
-        ctrl.tl_req_cmd           = tl_req_cmd;
-        ctrl.tl_half_flit_type    = tl_control_flit;
-        ctrl.tl_req_resp_type     = uncompressed_req;
-        ctrl.uncomp_req.ftype     = 4'h1;
-        ctrl.uncomp_req.cmd       = txn.req_cmd;
-        ctrl.uncomp_req.vchan     = txn.req_vc;
-        ctrl.uncomp_req.asi       = txn.req_asi;
-        ctrl.uncomp_req.tag       = txn.req_tag;
-        ctrl.uncomp_req.pool      = txn.req_pool;
-        ctrl.uncomp_req.attr      = txn.req_attr;
-        ctrl.uncomp_req.len       = txn.req_len;
-        ctrl.uncomp_req.metadata  = txn.req_meta_data;
-        ctrl.uncomp_req.addr      = txn.req_addr[56:2];
-        ctrl.uncomp_req.srcaccid  = txn.req_src_phys_acc_id;
-        ctrl.uncomp_req.dstaccid  = txn.req_dst_phys_acc_id;
-        ctrl.uncomp_req.cload     = '0; 
-        ctrl.uncomp_req.cway      = '0; 
-        ctrl.uncomp_req.numbeats  = txn.req_num_beats;
-      end
-    endcase
-    `uvm_info("TL_TX-TRANSACTOR",$sformatf("Assigned tl_half_flit_type = %s, tl_req_resp_type = %s (request)",ctrl.tl_half_flit_type.name(),
-        ctrl.tl_req_resp_type.name()),UVM_LOW);
-  end
-
- //////////////////////////////////////////////////
- //UPLI response command when received 
- //////////////////////////////////////////////////
-
-  unique case (txn.req_cmd)
-   'h03,'h30: read_write = 1'b0;
-   'h28,'h32: read_write = 1'b1;
-  default:
-    read_write = 1'b1;   
-  endcase
-
-
-
-  if ( txn.wr_rsp_vld ) begin // Indicates UPLI WR response command is received.
-         ctrl.tl_req_resp_type     = uncompressed_rsp;
-         ctrl.tl_half_flit_type    = tl_control_flit;
-         ctrl.uncomp_rsp.ftype     = 4'h1;
-         ctrl.uncomp_rsp.vchan     = txn.wr_rsp_vc;
-         ctrl.uncomp_rsp.tag       = txn.wr_rsp_tag;
-         ctrl.uncomp_rsp.pool      = txn.wr_rsp_pool;
-         ctrl.uncomp_rsp.len       = 'h0;               //FIXME
-         ctrl.uncomp_rsp.offset    = 'h0;               //FIXME
-         ctrl.uncomp_rsp.status    = txn.wr_rsp_status;
-         ctrl.uncomp_rsp.rd_wr     = read_write;
-         ctrl.uncomp_rsp.last      = 'h0;               //FIXME
-         ctrl.uncomp_rsp.srcaccid  = txn.wr_rsp_src_phys_acc_id;
-         ctrl.uncomp_rsp.dstaccid  = txn.wr_rsp_dst_phys_acc_id;
-         ctrl.uncomp_rsp.spare     = 'h0;               //FIXME
-
-  `uvm_info("TL_TX-TRANSACTOR",$sformatf("Assigned tl_half_flit_type = %s, tl_req_resp_type = %s (response)",ctrl.tl_half_flit_type.name(),ctrl.tl_req_resp_type.name()),UVM_LOW);
-
-  end
-
-
-////////////////////////////////////////////////////////////////////////////////////////////////////
-// For phase 2 : Add compressed req and resp based on referring to tx_addr cache 
-////////////////////////////////////////////////////////////////////////////////////////////////////
-
-
-
-    return ctrl;
-
+  // Independent entry point for mock codecs today and the real codecs
+  // following the shared interface review. No legacy field/payload builders.
+  function bit publish_encoded_transaction(
+      input logic [127:0] encoded_field,
+      input int unsigned field_sectors,
+      input logic [255:0] data_halves[]);
+    logic [255:0] control_half;
+    logic [511:0] flits[];
+    if (!place_control_field(encoded_field, field_sectors, control_half))
+      return 0;
+    pack_control_and_data_halves(control_half, data_halves, flits);
+    publish_packed_flits(flits);
+    return 1;
   endfunction
 
+  virtual function void report_phase(uvm_phase phase);
+    super.report_phase(phase);
+    if (vif == null) return;
+    `uvm_info("TL_TX", $sformatf("sent %0d request(s) and %0d response(s) in %0d FLIT(s); %0d packet(s) still waiting",
+              n_req, n_rsp, n_pkt_flits, num_waiting()), UVM_LOW)
+  endfunction
 
-  //----------------------------------------------------------------------------
-  // 2. DATA PAYLOAD BUILDER
-  //    Build dynamic array of 64B flits, one per beat
-  //----------------------------------------------------------------------------
-function void build_data_payload(ualink_upli_transaction txn,
-                                 output logic [511:0] data_64B[]); 
-
-  int total_dwords,total_bytes,num_beats;
-
-  // No valid request → no payload
-  if (!txn.req_vld) begin
-    data_64B = new[0];
-    return;
-  end
-
-  // Compute total bytes from ReqLen (DW = 4 bytes)
-  total_dwords = txn.req_len + 1;
-  total_bytes  = total_dwords * 4;
-
-  // Compute number of 64B beats from ReqNumBeats
-  num_beats = txn.req_num_beats + 1;
-
-  // Allocate output array
-  data_64B = new[num_beats];
-
-  // Pack each beat
-  for (int i = 0; i < num_beats; i++) begin
-
-    // If OrigDataVld is not asserted, zero-fill this beat
-    if (!txn.orig_data_vld) begin
-      data_64B[i] = '0;
-      continue; 
-    end
-
-    // Initialize flit to zero
-    data_64B[i] = '0;
-
-    // Each beat is 64 bytes
-    for (int j = 0; j < 64; j++) begin
-
-      // Global byte index across entire payload
-      int byte_idx = i * 64 + j;
-
-      // Stop if beyond total payload size
-      if (byte_idx >= total_bytes)
-        continue;
-
-      // Only copy if byte lane is enabled
-      if (txn.orig_data_byte_en[j]) begin
-        data_64B[i][j*8 +: 8] = txn.orig_data[i][j*8 +: 8];
-      end
-    end
-  end
-
-endfunction
-
-  //----------------------------------------------------------------------------
-  // 3) CONCAT CONTROL + DATA
-  //    Insert uncompressed_req into first 64B flit (sectors 4–7)
-  //----------------------------------------------------------------------------
-function void concat_ctrl_and_data(ualink_tl_transaction ctrl,
-                                   logic [511:0] data_64B_in[],
-                                   output logic [511:0] flits[]);
-
-  logic [127:0] ctrl_bits = ctrl.uncomp_req;
-
-  int n = data_64B_in.size();
-  flits = new[n];
-
-  // Flit 0: control + first half of data0
-  flits[0] = '0;
-  flits[0][255:128] = ctrl_bits;              // sectors 4–7
-  flits[0][511:256] = data_64B_in[0][255:0];  // sectors 8–15
-
-  // Flit 1 onward: pack remaining halves
-  for (int i = 1; i < n; i++) begin
-    flits[i] = '0;
-    flits[i][255:0]   = data_64B_in[i-1][511:256]; // upper half of previous
-    flits[i][511:256] = data_64B_in[i][255:0];     // lower half of current
-  end
-
-endfunction
 endclass 
+
+// Local TX-only UVM test. No shared package or Makefile changes required.
+`include "ualink_tl_tx_pack_test.sv"
 `endif // UALINK_TL_TX_FLIT_TRANSACTOR_SV

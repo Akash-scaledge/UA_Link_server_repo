@@ -27,6 +27,9 @@ INCL := \
  +incdir+$(ROOT_DIR)/ualink_upli_env \
  +incdir+$(ROOT_DIR)/Transaction_Layer/ualink_tl_tx_flit_transactor \
  +incdir+$(ROOT_DIR)/Transaction_Layer/ualink_tl_env \
+ +incdir+$(ROOT_DIR)/Transaction_Layer/ualink_tl_common \
+ +incdir+$(ROOT_DIR)/Transaction_Layer/ualink_tl_rx_flit_transactor \
+ +incdir+$(ROOT_DIR)/Transaction_Layer/ualink_tl_adapter \
  +incdir+$(SRC_DIR) \
  +incdir+$(TB_DIR)/env \
  +incdir+$(TB_DIR)/test \

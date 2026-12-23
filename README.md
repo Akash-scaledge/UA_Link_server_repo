@@ -8,7 +8,7 @@ It provides:
 
 - a **UPLI Originator agent** — drives the Request and OrigData channels, receives responses
 - a **UPLI Completer agent** — receives Requests/OrigData, returns credits, drives responses
-- a **TL environment** — the TL's two UPLI ports plus a TX flit transactor (work in progress)
+- a **TL environment** — the TL's two UPLI ports, TX and RX flit transactors and TL flow control <!-- [tl-flit] -->
 - a **peer-to-peer testbench**: Accelerator A and Accelerator B, each with application-side
   and TL-side UPLI agents, joined TL-to-TL
 
@@ -58,8 +58,11 @@ UALINK/
 ├── ualink_upli_completer_agent/           agent, driver, monitor, sequencer, *_common classes
 ├── ualink_upli_env/ualink_upli_env.sv     creates N originator + N completer agents
 ├── Transaction_Layer/
-│   ├── ualink_tl_env/                     TL env: tl_rx_agent, tl_tx_agent, tx_transactor
-│   └── ualink_tl_tx_flit_transactor/      UPLI transaction -> 64-byte TL flits
+│   ├── ualink_tl_env/                     TL env: tl_rx_agent, tl_tx_agent, tl_core, adapters
+│   ├── ualink_tl_common/                  packet, codecs, config, flow control, core, link
+│   ├── ualink_tl_tx_flit_transactor/      TL packets -> 64-byte TL flits
+│   ├── ualink_tl_rx_flit_transactor/      64-byte TL flits -> TL packets
+│   └── ualink_tl_adapter/                 UPLI transactions <-> TL packets
 └── tests/tb_ualink_upli_back_to_back_sys/
     ├── top/ualink_upli_top.sv             clock, reset, interface, run_test()
     ├── hdl/ualink_upli_hdl_wrapper.sv     wires originator[i] <-> completer[i]
@@ -77,8 +80,8 @@ The Makefile compiles only `top/ualink_upli_top.sv`; every other file is found t
 ## 3. Testbench architecture
 
 The testbench models **two accelerators, A and B**, each with its own UPLI interface,
-application-side UPLI agents and TL-side UPLI agents. TL-A and TL-B are joined by a
-TLM pass-through that stands in for TL TX flits → link → TL RX until the TL RX transactor exists.
+application-side UPLI agents and TL-side UPLI agents. TL-A and TL-B exchange **64-byte TL FLITs**
+over two links (see [TL FLIT path](#tl-flit-path-)). <!-- [tl-flit] -->
 
 ```
  ualink_upli_top
@@ -92,7 +95,8 @@ TLM pass-through that stands in for TL TX flits → link → TL RX until the TL 
      ├── tl_env      TL-A:          tl_rx_agent (completer, A0), tl_tx_agent (originator, A1)
      ├── tl_env_b    TL-B:          tl_rx_agent (completer, B0), tl_tx_agent (originator, B1)
      ├── upli_env_b  B application: upli_orignator_agent_0 (B0), upli_completer_agent_0 (B1)
-     └── a2b_req_fifo, b2a_rsp_fifo, b2a_req_fifo, a2b_rsp_fifo  (TL-A <-> TL-B)
+     ├── tl_link_a2b, tl_link_b2a   FLITs between TL-A and TL-B
+     └── a2b_req_fifo, b2a_rsp_fifo, b2a_req_fifo, a2b_rsp_fifo  (received by a TL, to be driven on UPLI)
 ```
 
 | Link | Originator side | Completer side | Carries |
@@ -105,8 +109,8 @@ TLM pass-through that stands in for TL TX flits → link → TL RX until the TL 
 **A → B read/write and its response:**
 
 ```
-A app originator --A0--> TL-A completer --a2b_req_fifo--> TL-B originator --B1--> B app completer
-A app originator <--A0-- TL-A completer <--b2a_rsp_fifo-- TL-B originator <--B1-- (auto_response)
+A app originator --A0--> TL-A completer ==FLITs, tl_link_a2b==> TL-B originator --B1--> B app completer
+A app originator <--A0-- TL-A completer <==FLITs, tl_link_b2a== TL-B originator <--B1-- (auto_response)
 ```
 
 - A TL completer collects each Request with all its OrigData beats and writes it to
@@ -114,12 +118,64 @@ A app originator <--A0-- TL-A completer <--b2a_rsp_fifo-- TL-B originator <--B1-
 - A TL originator collects each WrRsp and each complete RdRsp burst and writes it to
   `orig_driver.rsp_out_ap`.
 - `ualink_p2p_fwd_req_seq` / `ualink_p2p_fwd_rsp_seq` (in `env/ualink_p2p_fwd_seqs.sv`) run in
-  `m_env.run_phase` and replay those items on the peer TL's sequencer.
+  `m_env.run_phase` and drive what a TL received from its peer on that TL's sequencers.
 - A completer with `auto_response = 1` answers every request: Read/AtomicR → RdRsp with data,
   everything else → WrRsp; status OKAY, tag echoed.
 
 Interfaces are assigned in `ualink_upli_env.sv` and `ualink_tl_env.sv` with
 `upli_vif.get_orignator_if(n)` / `get_completer_if(n)`.
+
+### TL FLIT path <!-- [tl-flit] -->
+
+```
+UPLI item -> tx_adapter -> packet -> credits -> codecs -> TX packer -> FLITs -> link
+link -> RX transactor -> codecs -> packet -> rx_adapter -> UPLI item -> driver
+```
+
+| Class | Job |
+|---|---|
+| `ualink_tl_packet` | one request or response with data, byte enables and poison; used by all blocks below |
+| `ualink_tl_control_codec`, `ualink_tl_data_codec` | fields and data half-flits, spec 5.1.1, 5.3, 5.9 |
+| `ualink_tl_tx_flit_transactor` | request and response queues, credits, packing |
+| `ualink_tl_rx_flit_transactor` | works out what each half-flit is, rebuilds packets, reports illegal FLITs (`TL_RX`) |
+| `ualink_tl_credit_mgr` | TL flow control (`TL_FC`) |
+| `ualink_tl_core` | TX + RX + flow control of one TL |
+| `ualink_tl_link` | one FLIT per clock, in order; writes `tl_A2B.log` / `tl_B2A.log` |
+| `ualink_tl_tx_adapter`, `ualink_tl_rx_adapter` | UPLI items to packets and back (`TL_ADAPTER`) |
+
+**Supported:** uncompressed Read, Write, WriteFull, UPLI Write Message, AtomicR, AtomicNR and their
+responses, 1 to 4 beats, poisoned beats. TX puts one request or response in a control half-flit; RX
+also accepts several.
+
+FLITs per transaction with 64 bytes: Write 2, Write Response 1, Read 1, Read Response 2.
+
+**Byte enables.** They travel in one 256-bit half-flit after the data. Bit *n* belongs to byte *n* of
+the aligned 256-byte block, not to byte *n* of the transfer: a 64-byte Write at offset 128 uses bits
+128..191. The spec states this for Atomics only; the VIP does the same for Writes and Write Messages.
+A peer that places Write byte enables from bit 0 differs unless the address is 256-byte aligned.
+
+**Flow control** (spec 5.8). Four credit classes: requests, responses, request data, response data
+(data: one per 64-byte beat), each as Pool or per VC. After reset each TL releases its credits, then sends the
+Initial Credit Release Complete message; nothing else is sent before that. VC credits are used
+first, then Pool. A credit goes back when the packet is out on UPLI, not when it arrives, so a slow
+application stops the peer. At the end of every test the credits must add up.
+
+Settings are in `m_env.tl_env.tl_cfg` and `m_env.tl_env_b.tl_cfg` (`ualink_tl_config`); change them in
+`end_of_elaboration_phase`:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `init_credits[class][kind]`, `set_credits(kind, cmd, data)` | Pool: 8 CMD, 16 data | buffers this TL gives its peer; kind 0..3 = VC, 4 = Pool |
+| `fc_enable` | 1 | 0 or `+TL_FC_OFF=1`: send without credits |
+| `credit_return_delay` | 0 | clocks before a credit is returned |
+| `hold_return[class]`, `drop_returns` | 0 | keep or lose credits, for tests |
+| `upli_credit_kind` | `TL_UPLI_POOL` | UPLI credit the TL asks for when it drives UPLI: Pool, VC or alternating. FLITs do not carry it |
+
+`+TL_PASSTHROUGH=1` goes back to handing whole UPLI items from TL to TL, without FLITs, to find out
+whether a failure comes from the TL.
+
+A UPLI driver needs a new item at a clocking event. An item that reaches an idle driver at
+another time loses its first beat, so after a `#delay` a test must wait for `upli_orignator_mon_cb`.
 
 ### Agent structure
 
@@ -181,6 +237,7 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
      status OKAY; no data error; response Src/Dst IDs are the request's Dst/Src.
    - **Forwarding**: each Request on the target link equals the one sent on the requester link
      (command, address, length, beats, `ReqMetaData`, byte enables, enabled data bytes).
+     The bytes of a poisoned beat are not compared: the TL replaces them (spec 5.3). <!-- [tl-flit] -->
    - **Data integrity**: a reference memory takes each Write's enabled bytes (requester's data)
      when the Write reaches the target, in the target's order. When a Read reaches the target its
      expected data is taken from the reference memory (never-written bytes = the memory's fill
@@ -486,6 +543,13 @@ B1 (`rd_rsp_tag` / `wr_rsp_tag`), then A0 (`rd_rsp_tag` / `wr_rsp_tag`).
 | `upli_vc_credit_test` | `upli_sb_rand_seq` with random VC and credit kind | Random traffic on Pool and VC credits, half of the Reads at any DW address. B's responses have VC credits only; A's link has so few of both kinds that a RdRsp has to mix them. Every beat has a credit of the kind it names, and that credit comes back (`+NUM_TXNS=<n>`, default 64) <!-- [spec-fix] --> |
 | `upli_b2a_test` | `upli_sb_rand_seq` on B's originator | Only B sends: random Writes/Reads B → A → B over links B0 and A1, answered from A's memory. Data checked by scoreboard `sb_b2a`, credits on both links by `upli_credit_init_checker`; nothing goes from A to B and B's memory stays empty (`+NUM_TXNS=<n>`, default 64, 16..2000; above 1000 also set `TIMEOUT=100000`). `+SB_CORRUPT=1` changes one byte of A's memory: that run must FAIL with `UPLI_SB` errors <!-- [b2a] --> |
 | `upli_bidir_test` | `upli_sb_rand_seq` on A's and B's originator | A and B send at the same time, with the same tags and addresses in both directions, so a transaction that goes the wrong way gives wrong data. Both scoreboards and all four links are checked, and that the two directions overlapped in time (plusargs as `upli_b2a_test`) <!-- [b2a] --> |
+| `ualink_tl_flit_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | 64-byte Write and Read at 0x1000, A → B and B → A: number and every bit of the FLITs <!-- [tl-flit] --> |
+| `ualink_tl_bidir_rand_test` | `upli_sb_rand_seq` on both sides | random traffic in both directions at once with few TL credits; all credits back at the end (`+NUM_TXNS=<n>`, default 200). `+TL_CORRUPT_FLIT=<n> +TL_CORRUPT_BIT=<b>`, `+TL_DROP_FLIT=<n>` and `+TL_DROP_CREDIT=1` must make it FAIL (inverting a data byte whose byte enable is 0 does no harm) |
+| `ualink_tl_control_codec_test`, `ualink_tl_data_codec_test` | none | fields against the bit positions of the spec tables; half-flits, byte enable placement, poison |
+| `ualink_tl_rx_unpack_test` | none | hand-made FLITs: several fields per control half, swapped last half, messages, poison (spec tables 5-13, 5-14), illegal FLITs |
+| `ualink_tl_adapter_test` | none | every UPLI field survives UPLI → FLITs → UPLI, for all commands |
+| `ualink_tl_flow_control_test` | none | credit limits per class, Pool and VC, returns, reset, random soak, lost and surplus credits |
+| `ualink_tl_tx_pack_test` | none | TX packer |
 
 ---
 
@@ -663,15 +727,17 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Request + OrigData initial credits, `*CreditInitDone` (port 0) | Done — Pool and VC credits (`upli_vc_credit_test`) <!-- [spec-fix] --> |
 | Read request, Write request with OrigData beats | Done (`upli_hndshk_test`, `upli_wr_test`, `upli_rd_wr_test`) |
 | Write Message, Reads across 64-byte boundaries, AuthTags 0 | Done (`upli_spec_rules_test`) <!-- [spec-fix] --> |
-| Two accelerators (A, B) joined TL-to-TL | Done — TLM pass-through, not flits yet |
 | Requests from B to A, and both directions at once | Done (`upli_b2a_test`, `upli_bidir_test`) <!-- [b2a] --> |
+| Two accelerators (A, B) joined TL-to-TL | Done — 64-byte TL FLITs <!-- [tl-flit] --> |
 | WrRsp / RdRsp credits, response driving, auto response | Done (`upli_p2p_test`) |
 | Senders wait for `*CreditInitDone` (spec 2.6) | Done (`upli_credit_init_test`) — per port and channel, on originators and completers <!-- [credit-init] --> |
 | Credit return after a beat is received | Done (`upli_credit_return_test`, `upli_credit_init_test`) — same port, same Pool bit and VC as the beat (also for Pool credits), up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
 | Completer memory model (write then read back) | Done (`upli_mem_wr_rd_test`) — byte-addressed, per accelerator, `cfg.mem`; atomics do not change memory yet <!-- [mem-model] --> |
 | Write/read data integrity scoreboard, tag / one-response checks | Done (`upli_sb_rand_test`; also active in every other test) — reference memory, RdRsp checked on the target and requester links, forwarding check, end-of-test memory compare <!-- [upli-sb] --> |
 | Transaction log | Done — always written: `sim/upli_A2B.log`, `sim/upli_B2A.log` (see section 4) |
-| TL TX flits → TL RX decode between A and B | Not yet — TL RX transactor missing |
+| TL TX flits → TL RX decode between A and B | Done (`ualink_tl_flit_test`, `ualink_tl_bidir_rand_test`) — uncompressed fields <!-- [tl-flit] --> |
+| TL flow control | Done (`ualink_tl_flow_control_test`) — Pool and VC credits; no Shared Data Buffer mode |
+| Compressed fields, vendor defined commands, several fields per control half on TX, authentication, DL and PL | Not yet |
 | Parity generation and checking | Done (`upli_parity_test`, `upli_parity_drop_test`) — all 20 signals, data poisoning, Drop Mode per agent; no Isolation Mode <!-- [parity] --> |
 | Multi-port (X2_2 / X1_4) | Not yet — config arrays are sized by width, not port count |
 
