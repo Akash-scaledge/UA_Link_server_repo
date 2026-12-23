@@ -281,6 +281,13 @@ class upli_vc_credit_test extends upli_credit_init_test;
     end
   endfunction
 
+  // [tl-flit] A TL FLIT does not carry the kind of UPLI credit, so the TLs choose it
+  virtual function void end_of_elaboration_phase(uvm_phase phase);
+    super.end_of_elaboration_phase(phase);
+    m_env.tl_env.tl_cfg.upli_credit_kind   = TL_UPLI_ALTERNATE;
+    m_env.tl_env_b.tl_cfg.upli_credit_kind = TL_UPLI_ALTERNATE;
+  endfunction
+
   // Both kinds must really have been used, on B1 only VC credits for responses.
   protected function void check_kinds(upli_credit_init_checker chk, bit rsp_vc_only);
     int unsigned n_vc, n_pool;

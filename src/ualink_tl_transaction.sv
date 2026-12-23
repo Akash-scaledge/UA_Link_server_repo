@@ -142,6 +142,9 @@ class ualink_tl_transaction extends uvm_sequence_item;
 
   logic [511:0] data_64B[];
 
+  // Message indicators of the FLIT: [0] = M0, lower half, [1] = M1, upper half (spec 5.1.2)
+  bit [1:0] msg_ind;
+
   tl_half_flit_type_e  tl_half_flit_type;
   tl_upli_req_cmd_e    tl_req_cmd;
   tl_wr_rsp_status_e   tl_wr_rsp_status;
@@ -171,6 +174,29 @@ class ualink_tl_transaction extends uvm_sequence_item;
 
   function new(string name="ualink_tl_transaction");
     super.new(name);
+  endfunction
+
+  // The field macros above do not cover the FLIT bits and the field structs.
+  virtual function void do_copy(uvm_object rhs);
+    ualink_tl_transaction r;
+    super.do_copy(rhs);
+    if (!$cast(r, rhs)) `uvm_fatal("TL_TRANSACTION", "do_copy: wrong type")
+    data_64B   = r.data_64B;
+    msg_ind    = r.msg_ind;
+    uncomp_req = r.uncomp_req;
+    uncomp_rsp = r.uncomp_rsp;
+    comp_req   = r.comp_req;
+    comp_rsp   = r.comp_rsp;
+    msg_flit   = r.msg_flit;
+  endfunction
+
+  virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
+    ualink_tl_transaction r;
+    if (!$cast(r, rhs)) return 0;
+    if (data_64B.size() != r.data_64B.size() || msg_ind != r.msg_ind) return 0;
+    foreach (data_64B[i]) if (data_64B[i] !== r.data_64B[i]) return 0;
+    return uncomp_req === r.uncomp_req && uncomp_rsp === r.uncomp_rsp &&
+           comp_req === r.comp_req && comp_rsp === r.comp_rsp && msg_flit === r.msg_flit;
   endfunction
 
 //  function void do_print(uvm_printer printer);

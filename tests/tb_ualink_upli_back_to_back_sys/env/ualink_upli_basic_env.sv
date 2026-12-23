@@ -11,16 +11,23 @@ class ualink_upli_basic_env extends uvm_env;
   ualink_upli_env upli_env;
   ualink_tl_env tl_env;
 
-  // [p2p] Accelerator B stack + TL-A <-> TL-B pass-through
+  // [p2p] Accelerator B stack, TL-A <-> TL-B
   ualink_upli_cust_config upli_cfg_b;
   ualink_upli_cust_config tl_cfg;
   ualink_upli_cust_config tl_cfg_b;
   ualink_upli_env         upli_env_b;
   ualink_tl_env           tl_env_b;
-  uvm_tlm_analysis_fifo #(ualink_upli_completer_transaction) a2b_req_fifo;  // TL-A completer -> TL-B originator
-  uvm_tlm_analysis_fifo #(ualink_upli_orignator_transaction) b2a_rsp_fifo;  // TL-B originator -> TL-A completer
-  uvm_tlm_analysis_fifo #(ualink_upli_completer_transaction) b2a_req_fifo;  // TL-B completer -> TL-A originator
-  uvm_tlm_analysis_fifo #(ualink_upli_orignator_transaction) a2b_rsp_fifo;  // TL-A originator -> TL-B completer
+  // Packets waiting to be sent on UPLI by a TL. In FLIT mode they come from its own
+  // RX adapter, in pass-through mode directly from the peer TL.
+  uvm_tlm_analysis_fifo #(ualink_upli_completer_transaction) a2b_req_fifo;  // to TL-B originator: A's requests
+  uvm_tlm_analysis_fifo #(ualink_upli_orignator_transaction) b2a_rsp_fifo;  // to TL-A completer:  B's responses
+  uvm_tlm_analysis_fifo #(ualink_upli_completer_transaction) b2a_req_fifo;  // to TL-A originator: B's requests
+  uvm_tlm_analysis_fifo #(ualink_upli_orignator_transaction) a2b_rsp_fifo;  // to TL-B completer:  A's responses
+
+  // FLIT mode (default): the TLs exchange 64-byte FLITs over these two links.
+  // +TL_PASSTHROUGH=1: the TLs hand over whole UPLI transactions, no FLITs.
+  ualink_tl_link tl_link_a2b, tl_link_b2a;
+  bit            tl_passthrough = 0;
 
   // [upli-trace] transaction log: one logger per link, each fed by the
   //              originator-side monitor, which sees all 8 channels of the link
@@ -40,6 +47,7 @@ class ualink_upli_basic_env extends uvm_env;
   endfunction
   extern virtual function void connect_phase(uvm_phase phase);
   extern virtual task run_phase(uvm_phase phase);
+  extern virtual function void check_phase(uvm_phase phase);
 
   extern function new(string name = "ualink_upli_basic_env", uvm_component parent);
 
@@ -54,6 +62,7 @@ function ualink_upli_basic_env::new(string name = "ualink_upli_basic_env", uvm_c
 endfunction: new
 
 function void ualink_upli_basic_env::build_phase(uvm_phase phase);
+  int unsigned v;
 
   super.build_phase(phase);
 
@@ -97,15 +106,48 @@ function void ualink_upli_basic_env::build_phase(uvm_phase phase);
   b2a_req_fifo = new("b2a_req_fifo", this);
   a2b_rsp_fifo = new("a2b_rsp_fifo", this);
 
+  if ($value$plusargs("TL_PASSTHROUGH=%d", v)) tl_passthrough = (v != 0);
+  if (tl_passthrough)
+    `uvm_info("TL_LINK", "TL_PASSTHROUGH=1: no FLITs, UPLI transactions go directly from TL to TL", UVM_LOW)
+  else begin
+    tl_link_a2b = ualink_tl_link::type_id::create("tl_link_a2b", this);
+    tl_link_a2b.vif       = tl_cfg.upli_vif;
+    tl_link_a2b.file_name = "tl_A2B.log";
+    tl_link_b2a = ualink_tl_link::type_id::create("tl_link_b2a", this);
+    tl_link_b2a.vif       = tl_cfg_b.upli_vif;
+    tl_link_b2a.file_name = "tl_B2A.log";
+  end
+
 endfunction: build_phase
 
-// [p2p] TL-A <-> TL-B pass-through connections
+// [p2p] TL-A <-> TL-B connections
 function void ualink_upli_basic_env::connect_phase(uvm_phase phase);
   super.connect_phase(phase);
-  tl_env.tl_rx_agent.comp_driver.req_out_ap.connect(a2b_req_fifo.analysis_export);
-  tl_env_b.tl_tx_agent.orig_driver.rsp_out_ap.connect(b2a_rsp_fifo.analysis_export);
-  tl_env_b.tl_rx_agent.comp_driver.req_out_ap.connect(b2a_req_fifo.analysis_export);
-  tl_env.tl_tx_agent.orig_driver.rsp_out_ap.connect(a2b_rsp_fifo.analysis_export);
+  if (tl_passthrough) begin
+    tl_env.tl_rx_agent.comp_driver.req_out_ap.connect(a2b_req_fifo.analysis_export);
+    tl_env_b.tl_tx_agent.orig_driver.rsp_out_ap.connect(b2a_rsp_fifo.analysis_export);
+    tl_env_b.tl_rx_agent.comp_driver.req_out_ap.connect(b2a_req_fifo.analysis_export);
+    tl_env.tl_tx_agent.orig_driver.rsp_out_ap.connect(a2b_rsp_fifo.analysis_export);
+    tl_env.tl_cfg.fc_enable   = 0;   // no FLITs, nothing to control
+    tl_env_b.tl_cfg.fc_enable = 0;
+  end
+  else begin
+    // UPLI -> TL packets
+    tl_env.tl_rx_agent.comp_driver.req_out_ap.connect(tl_env.tx_adapter.req_export);
+    tl_env.tl_tx_agent.orig_driver.rsp_out_ap.connect(tl_env.tx_adapter.rsp_export);
+    tl_env_b.tl_rx_agent.comp_driver.req_out_ap.connect(tl_env_b.tx_adapter.req_export);
+    tl_env_b.tl_tx_agent.orig_driver.rsp_out_ap.connect(tl_env_b.tx_adapter.rsp_export);
+    // FLITs
+    tl_env.tl_core.tx_transactor.flit_ap.connect(tl_link_a2b.flit_export);
+    tl_link_a2b.flit_ap.connect(tl_env_b.tl_core.rx_transactor.flit_export);
+    tl_env_b.tl_core.tx_transactor.flit_ap.connect(tl_link_b2a.flit_export);
+    tl_link_b2a.flit_ap.connect(tl_env.tl_core.rx_transactor.flit_export);
+    // TL packets -> UPLI
+    tl_env_b.rx_adapter.req_ap.connect(a2b_req_fifo.analysis_export);
+    tl_env_b.rx_adapter.rsp_ap.connect(a2b_rsp_fifo.analysis_export);
+    tl_env.rx_adapter.req_ap.connect(b2a_req_fifo.analysis_export);
+    tl_env.rx_adapter.rsp_ap.connect(b2a_rsp_fifo.analysis_export);
+  end
   // [upli-trace] each link observed once, from its originator-side monitor
   if (upli_env.upli_orignator_agent.size() > 0)
     upli_env.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(trace_a0.analysis_export);
@@ -145,5 +187,13 @@ task ualink_upli_basic_env::run_phase(uvm_phase phase);
     rsp_a2b.start(tl_env_b.tl_rx_agent.comp_sequencer);   // A's responses -> out of TL-B
   join_none
 endtask: run_phase
+
+// no packet may be half received and all TL credits must be accounted for
+function void ualink_upli_basic_env::check_phase(uvm_phase phase);
+  super.check_phase(phase);
+  if (tl_passthrough) return;
+  tl_link_a2b.check_direction(tl_env.tl_core,   tl_env_b.tl_core, tl_link_b2a);
+  tl_link_b2a.check_direction(tl_env_b.tl_core, tl_env.tl_core,   tl_link_a2b);
+endfunction: check_phase
 
 `endif // UALINK_upli_basic_env_SV
