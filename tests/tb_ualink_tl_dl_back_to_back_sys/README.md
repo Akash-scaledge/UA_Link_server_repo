@@ -6,8 +6,9 @@ Runs the UPLI/TL tests with one `ualink_dl_env` below each TL:
 App A - UPLI - TL-A - dl_a == DL Flits == dl_b - TL-B - UPLI - App B
 ```
 
-This is a rehearsal on the branch `dl/tl_integration`. It changes no file of the UPLI,
-the TL or the DL.
+This is a rehearsal on the branch `dl/tl_integration`. It changes no file of the UPLI
+or the TL. In the DL it adds receive tests and coverage bins that are not on `dl/dev` yet;
+the packing and checking code is the same.
 
 ## How it is connected
 
@@ -36,7 +37,8 @@ test bench needs it too on this branch: `make regress TL_MSG_IND=1`.
 
 ## Status
 
-- Not run on VCS yet.
+- `make regress` passes on VCS with seeds 1 to 20, as reported by the DL team on
+  24 December 2026.
 - 12 tests with 3 seeds each pass on Verilator 5.054 with UVM 2017-1.0, the same as without
   the DL. Verilator needs small edits in the UPLI agents and tests; they were made in a
   temporary copy and are not in this branch.
@@ -53,7 +55,7 @@ test bench needs it too on this branch: `make regress TL_MSG_IND=1`.
 
 ## Keeping the branch up to date
 
-DL fixes go into `dl/dev` first. Then merge both sources into this branch and run
+To take over new DL or TL code, merge both sources into this branch and run
 `make regress`:
 
 ```

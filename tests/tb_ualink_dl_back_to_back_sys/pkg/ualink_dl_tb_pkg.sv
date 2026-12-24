@@ -24,6 +24,7 @@ package ualink_dl_tb_pkg;
   `include "ualink_dl_packing_tests.sv"
   `include "ualink_dl_random_test.sv"
   `include "ualink_dl_error_tests.sv"
+  `include "ualink_dl_rx_error_tests.sv"
 
 endpackage: ualink_dl_tb_pkg
 

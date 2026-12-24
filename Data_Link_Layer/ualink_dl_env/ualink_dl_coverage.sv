@@ -43,6 +43,9 @@ class ualink_dl_coverage extends uvm_subscriber #(ualink_dl_flit);
     cp_result: coverpoint m_rx {
       bins good    = {UALINK_DL_RX_GOOD};
       bins bad_crc = {UALINK_DL_RX_BAD_CRC};
+      bins bad_hdr = {UALINK_DL_RX_BAD_HDR};
+      bins bad_seq = {UALINK_DL_RX_BAD_SEQ};
+      bins nop     = {UALINK_DL_RX_NOP};
       bins dropped = {UALINK_DL_RX_DROPPED};
     }
   endgroup

@@ -4,6 +4,8 @@
 #   make comp                                      compile only
 #   make run UVM_TEST=ualink_dl_carry_test         run one test
 #   make regress                                   compile, run all tests, summary
+#   make regress COV=1                             the same with line coverage
+#   make cov                                       coverage report, after a regress
 #   make help                                      all options
 ###############################################################################
 
@@ -69,7 +71,11 @@ REGRESS_TESTS := \
  ualink_dl_msg_bits_test \
  ualink_dl_random_test \
  ualink_dl_crc_error_test \
- ualink_dl_adapter_error_test
+ ualink_dl_adapter_error_test \
+ ualink_dl_crc_random_test \
+ ualink_dl_seq_error_test \
+ ualink_dl_hdr_error_test \
+ ualink_dl_nop_test
 
 ###############################################################################
 # Defines
@@ -85,6 +91,17 @@ DEFINES := \
 # Only for a TL whose ualink_tl_transaction has the field msg_ind
 ifdef TL_MSG_IND
   DEFINES += +define+UALINK_DL_TL_HAS_MSG_IND
+endif
+
+###############################################################################
+# Code Coverage (COV=1)
+###############################################################################
+# The DL is written in classes. VCS covers the lines of class code only with
+# "-cm_line svtb"; condition and branch coverage are not used for that reason.
+# Functional coverage is always collected.
+ifdef COV
+  COV_COMP := -cm line -cm_line svtb
+  COV_RUN   = -cm line -cm_name $(1)_$(SEED)
 endif
 
 ###############################################################################
@@ -107,7 +124,8 @@ COMP_OPTS := \
  -l vcs_compile.log \
  $(UVM) \
  $(INCL) \
- $(DEFINES)
+ $(DEFINES) \
+ $(COV_COMP)
 
 RUN_OPTS := \
  +UVM_VERBOSITY=$(VERBOSITY) \
@@ -117,7 +135,7 @@ RUN_OPTS := \
 ###############################################################################
 # Targets
 ###############################################################################
-.PHONY: all check comp run regress clean help
+.PHONY: all check comp run regress cov clean help
 
 all: comp run
 
@@ -128,26 +146,31 @@ comp: check
 	vcs $(COMP_OPTS) $(SOURCES)
 
 run:
-	./simv -l $(UVM_TEST)_$(SEED).log +ntb_random_seed=$(SEED) +UVM_TESTNAME=$(UVM_TEST) $(RUN_OPTS)
+	./simv -l $(UVM_TEST)_$(SEED).log +ntb_random_seed=$(SEED) +UVM_TESTNAME=$(UVM_TEST) $(RUN_OPTS) $(call COV_RUN,$(UVM_TEST))
 
 # A test passes only when its log has "TEST PASSED".
 regress: comp
 	@failed=0; \
 	for test in $(REGRESS_TESTS); do \
 		log=$${test}_$(SEED).log; \
-		./simv -l $$log +ntb_random_seed=$(SEED) +UVM_TESTNAME=$$test $(RUN_OPTS) > /dev/null 2>&1; \
+		./simv -l $$log +ntb_random_seed=$(SEED) +UVM_TESTNAME=$$test $(RUN_OPTS) $(call COV_RUN,$${test}) > /dev/null 2>&1; \
 		if grep -q "TEST PASSED: $$test" $$log; then echo "PASSED  $$test"; \
 		else echo "FAILED  $$test  (see $$log)"; failed=$$((failed + 1)); fi; \
 	done; \
 	echo "Seed $(SEED): $$failed of $(words $(REGRESS_TESTS)) tests failed"; \
 	[ $$failed -eq 0 ]
 
+# All runs since the last "make clean" are in simv.vdb.
+cov:
+	urg -dir simv.vdb -format both -report cov_report
+
 clean:
-	rm -rf simv simv.* csrc vc_hdrs.h ucli.key verdi_config_file ualink_dl_*.log vcs_compile.log
+	rm -rf simv simv.* cov_report csrc vc_hdrs.h ucli.key verdi_config_file ualink_dl_*.log vcs_compile.log
 
 help:
-	@echo "Targets:   comp  run  regress  clean"
+	@echo "Targets:   comp  run  regress  cov  clean"
 	@echo "Variables: UVM_TEST=<test>  SEED=<n>  VERBOSITY=UVM_LOW|UVM_MEDIUM|UVM_HIGH"
 	@echo "           SIM_ARGS=\"<more simv arguments>\""
 	@echo "           TL_MSG_IND=1   the TL transaction has the field msg_ind"
+	@echo "           COV=1          collect line coverage of the class code (comp, run, regress)"
 	@echo "Tests:     $(REGRESS_TESTS)"

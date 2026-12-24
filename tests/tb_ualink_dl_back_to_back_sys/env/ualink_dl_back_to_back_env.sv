@@ -64,6 +64,8 @@ class ualink_dl_back_to_back_env extends uvm_env;
   virtual function void reinit();
     dl_a.reinit();
     dl_b.reinit();
+    link_ab.restart();
+    link_ba.restart();
   endfunction
 
 endclass: ualink_dl_back_to_back_env
