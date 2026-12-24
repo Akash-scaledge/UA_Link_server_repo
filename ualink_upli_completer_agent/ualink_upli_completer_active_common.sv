@@ -355,6 +355,13 @@ task ualink_upli_completer_active_common::drive_req_credits();
   if (!cfg.credit_return) return;
   forever begin
     @(`COMP_DRV_CB);
+    if (cfg.hold_req_credits) begin   // [credit-stall] nothing is given back now
+      vld  = '0;
+      pool = '0;
+      vc   = '{default: 2'd0};
+      num  = '{default: 2'd0};
+    end
+    else
     for (int p = 0; p < `UPLI_MAX_REQ_CREDIT_VLD_WIDTH; p++)
       next_credit_return(req_credit_ret_q[p], vld[p], pool[p], vc[p], num[p]);
     drive_req_credit_bus(vld, pool, vc, num);   // [parity]
@@ -400,6 +407,13 @@ task ualink_upli_completer_active_common::drive_orig_data_credits();
   if (!cfg.credit_return) return;
   forever begin
     @(`COMP_DRV_CB);
+    if (cfg.hold_orig_data_credits) begin   // [credit-stall] nothing is given back now
+      vld  = '0;
+      pool = '0;
+      vc   = '{default: 2'd0};
+      num  = '{default: 2'd0};
+    end
+    else
     for (int p = 0; p < `UPLI_MAX_ORIG_DATA_CREDIT_VLD_WIDTH; p++)
       next_credit_return(orig_data_credit_ret_q[p], vld[p], pool[p], vc[p], num[p]);
     drive_orig_data_credit_bus(vld, pool, vc, num);   // [parity]

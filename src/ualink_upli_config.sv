@@ -25,6 +25,12 @@ class ualink_upli_config extends uvm_object;
   // [credit-ret] give a credit back for every beat received: Request/OrigData on a
   //              completer, WrRsp/RdRsp on an originator. 0 = initial credits only.
   bit credit_return = 1;
+  // [credit-stall] completer: while 1, the credits of received Requests / OrigData
+  //                beats are kept, as if the buffers were still full. Back to 0:
+  //                all of them are given back. May change at any time; the initial
+  //                credits are not affected.
+  bit hold_req_credits       = 0;
+  bit hold_orig_data_credits = 0;
   // [credit-init] a sender waits, per port and channel, until *CreditInitDone was high
   //               for credit_init_done_cycles clocks in a row (spec 2.6: more than 1).
   //               wait_credit_init_done = 0 sends as soon as a credit arrives (NOT

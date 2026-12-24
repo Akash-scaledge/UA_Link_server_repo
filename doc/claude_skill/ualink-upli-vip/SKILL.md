@@ -176,6 +176,7 @@ Signals: `ualink_upli_top.upli_if.upli_orignator_interface[0]` (A, link A0), `up
 | `upli_rd_wr_test` | one Read + one Write reach TL-A and are forwarded to TL-B — passes |
 | `upli_p2p_test` | A's Read+Write reach B's app; RdRsp (1 beat) + WrRsp return to A with matching tags |
 | `upli_credit_return_test` | 16 Reads + 16 Writes A→B→A on 2 Req / 2 OrigData / 1 WrRsp / 1 RdRsp credits per link (`+NUM_PAIRS=<n>`) |
+| `upli_credit_stall_test` | [credit-stall] TL-A completer keeps its credits (`cfg.hold_req_credits` / `cfg.hold_orig_data_credits`): requests on A0 wait first for Request, then for OrigData credits, and go on when they come back (`+STALL_CLKS=<n>`, `+NO_STALL=1` must FAIL) |
 | `upli_sb_rand_test` | random overlapping Writes/Reads (partial BE, 1..4 beats, many outstanding, unique tags) checked by the scoreboard (`+NUM_TXNS=<n>`, default 64). `+SB_CORRUPT=1` pokes B's memory: run must FAIL with `UPLI_SB` errors (scoreboard self-test). Seq: `upli_sb_rand_seq` |
 | `upli_credit_init_test` | `upli_sb_rand_test` traffic with random VCs; `upli_credit_init_checker` on links A0/B1 (signals only): no beat before `*CreditInitDone` was high 2 clocks, Pool credits returned with the beat's VC. `+NO_INIT_WAIT=1` must FAIL with `UPLI_CREDIT_INIT` errors (self-test) |
 | `upli_parity_test` | clean traffic, then each of the 20 parity signals inverted once: exactly one `UPLI_PARITY` error, right signal and receiver; data errors poison only beat 1. `upli_parity_catcher` turns provoked errors into UVM_INFO, so pass = 0 errors |
