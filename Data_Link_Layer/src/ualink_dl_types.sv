@@ -57,6 +57,9 @@ localparam bit [2:0] UALINK_DL_OP_REQUEST  = 3'b011;
 localparam bit [8:0] UALINK_DL_SEQ_DEFAULT       = 9'h1FF;
 localparam int       UALINK_DL_EXPLICIT_INTERVAL = 7;      // 6.6.5.6, 6.6.6.7
 
+localparam int       UALINK_DL_REQUEST_COPIES    = 3;      // 6.6.1
+localparam int       UALINK_DL_IGNORE_WINDOW     = 12;     // 6.6.6.3, in received flits
+localparam int       UALINK_DL_AMBIGUOUS_LIMIT   = 7;      // 6.6.6.2, bad CRCs
 localparam int       UALINK_DL_SEQ_WINDOW        = 256;    // range checks of 6.6.6.3
 
 // DL link states (section 6.7.1)
@@ -82,8 +85,19 @@ typedef enum {
   UALINK_DL_WHY_LOCAL_FAULT,
   UALINK_DL_WHY_REMOTE_FAULT,
   UALINK_DL_WHY_CTRL_FLITS,     // four consecutive control flits
-  UALINK_DL_WHY_CONTAINMENT
+  UALINK_DL_WHY_CONTAINMENT,
+  UALINK_DL_WHY_ACK_TIMEOUT
 } ualink_dl_link_reason_e;
+
+// What the receiver did with a flit in Release 2 mode, for coverage
+typedef enum {
+  UALINK_DL_LLR_ACCEPT,         // expected number
+  UALINK_DL_LLR_RECOVER,        // expected number, ends the Rx replay state
+  UALINK_DL_LLR_BAD_CRC,
+  UALINK_DL_LLR_UNEXPECTED,     // starts the Rx replay state
+  UALINK_DL_LLR_DROP,           // dropped in the replay or ambiguous state
+  UALINK_DL_LLR_LIMIT           // dropped, and the Replay Requests are sent again
+} ualink_dl_llr_result_e;
 
 // What the RS reports to the DL
 typedef enum {

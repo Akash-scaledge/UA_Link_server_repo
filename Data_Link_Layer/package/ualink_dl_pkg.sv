@@ -2,7 +2,7 @@
 `define UALINK_DL_PKG_SV
 
 // ----------------------------------------------------------------------------
-// UALink Data Link layer VIP: Release 1, and Release 2 up to milestone M2.
+// UALink Data Link layer VIP: Release 1, and Release 2 up to milestone M4.
 // Compile after ualink_upli_pkg.sv and ualink_tl_pkg.sv.
 // Files are found through the +incdir+ paths of the Makefile.
 // ----------------------------------------------------------------------------
@@ -25,6 +25,7 @@ package ualink_dl_pkg;
   `include "ualink_dl_coverage.sv"
   `include "ualink_dl_llr_coverage.sv"
   `include "ualink_dl_tx_checker.sv"
+  `include "ualink_dl_llr_checker.sv"
   `include "ualink_dl_link_state.sv"
 
   // ualink_dl_tx_agent/

@@ -42,6 +42,7 @@ class ualink_dl_rx_agent extends uvm_component;
       rs_export = new("rs_export", this);
       rx_queue  = ualink_dl_rx_queue::type_id::create("rx_queue", this);
       rx_ctrl   = ualink_dl_rx_ctrl::type_id::create("rx_ctrl", this);
+      rx_ctrl.cfg = cfg;
       rx_buffer = ualink_dl_rx_replay_buffer::type_id::create("rx_buffer", this);
       rx_buffer.cfg = cfg;
     end
@@ -69,13 +70,13 @@ class ualink_dl_rx_agent extends uvm_component;
   endfunction
 
   virtual function bit is_halted();
-    return (gate != null) ? gate.is_halted() : rx_ctrl.is_stopped();
+    return (gate != null) && gate.is_halted();
   endfunction
 
   // A halted receiver discards everything, so it owes nothing.
   virtual function bit is_idle();
     if (cfg.llr_enable) return rx_queue.is_idle() && rx_buffer.used() == 0 &&
-                                (rx_ctrl.is_stopped() || unpacker.is_idle());
+                                unpacker.is_idle();
     return dl_rx_fifo.is_empty() && gate.is_idle() && (gate.is_halted() || unpacker.is_idle());
   endfunction
 

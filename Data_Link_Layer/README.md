@@ -1,4 +1,4 @@
-# UALink Data Link (DL) layer VIP, Release 1 and Release 2 (up to milestone M2)
+# UALink Data Link (DL) layer VIP, Release 1 and Release 2 (up to milestone M4)
 
 One reusable UVM endpoint, `ualink_dl_env`. It packs 64-byte TL Flits into
 640-byte DL Flits and unpacks them again (UALink 200 Rev 1.0, section 6.3).
@@ -69,11 +69,12 @@ The error tests print the errors they provoke as `UVM_INFO` with the text
 
 Built so far: DL link states, NOP Flits, Explicit and Ack headers written when a flit is
 sent, one thread per endpoint for all state changes (`ualink_dl_slot_engine`), the Tx and
-Rx replay buffers, and the processing of received Acks.
+Rx replay buffers, Acks, Replay Requests and retransmission, and the ack timeout.
 
-**Not built yet:** Replay Requests and retransmission (M3), the ack timeout (M4) and a TL
-port that can refuse a flit (M5). After a CRC or sequence error the receiver delivers
-nothing more until the link goes down.
+**Not built yet:** a TL port that can refuse a flit (M5).
+
+A flit with a CRC error is dropped and reported as `UVM_INFO` only, because the replay
+repairs it. Illegal headers are still errors.
 
 | Addition to `ualink_dl_env` | Use |
 |---|---|
@@ -82,9 +83,11 @@ nothing more until the link goes down.
 | `enable()` | enable by the higher layer. Done once at start-up when `cfg.auto_enable` is 1, and needed again after every link down |
 | `error_containment()` | takes the link down |
 | `cfg.replay_depth` | entries of the Tx replay buffer, 1 to 255, default 64. For full rate it needs the round trip in flit times plus one |
+| `cfg.rx_replay_limit` | dropped flits until the Replay Requests are sent again, 1 to 255, default 50. It should be twice the round trip |
+| `cfg.ack_time_out` | flit times without an Ack until the link goes down. 0 is the default, 1 ms. Other values are for tests and are printed at the end |
 | `slot_info` | tells the transmitter which codewords the RS uses itself. A default without such codewords is built in |
 
-Each flit time has these steps: process what arrived earlier, update the link state, choose
+Each flit time has these steps: process what arrived earlier, count the ack timer, update the link state, choose
 the source and the header, send, pack the next payload. A flit that arrives exactly on a
 slot boundary is processed in the next slot, so the simulation order does not matter.
 
@@ -116,19 +119,39 @@ reports how many were not acknowledged. TL Flits that wait for the first DL Up a
 | `ualink_dl_reserve_commit_test` | life of an entry of the Tx replay buffer |
 | `ualink_dl_buffer_full_test` | depths 1, 4, 64 and 255: exactly that many flits without an Ack |
 | `ualink_dl_rx_buffer_test` | late consumption: order kept, nothing lost, Ack not delayed |
+| `ualink_dl_replay_golden_test` | every header of both ends, flit by flit against the reference model: one CRC error, and an error in the first replayed flit |
+| `ualink_dl_replay_one_test` | one CRC error at every position of a burst, three delays: one replay each |
+| `ualink_dl_replay_many_test` | replays of 80 flits and more |
+| `ualink_dl_replay_traffic_test` | single errors in both directions during random traffic |
+| `ualink_dl_request_groups_test` | three Replay Requests in different codeword groups of 1, 2 and 4; a lost group |
+| `ualink_dl_request_lost_test` | two of the three copies have a CRC error |
+| `ualink_dl_request_invalid_test` | requests with wrong numbers or with nothing outstanding |
+| `ualink_dl_request_window_test` | the window of 12 flits, and a restart of a running replay |
+| `ualink_dl_ack_in_replay_test` | Acks during a replay, Ack and request in one flit time, new payload during a replay |
+| `ualink_dl_replay_first_lost_test` | the first replayed flit is bad one to three times |
+| `ualink_dl_crc_burst_test` | 1 to 20 CRC errors in a row |
+| `ualink_dl_silent_loss_test` | 1 to 7 flits in a row vanish |
+| `ualink_dl_ack_timeout_test` | link down after exactly the set time; what restarts the time and what does not |
+| `ualink_dl_ack_timeout_default_test` | the default of 1 ms (the slowest test) |
+| `ualink_dl_reset_in_replay_test` | link down, fault and `reinit()` during a recovery |
+| `ualink_dl_random_errors_test` | up to 10% CRC errors in both directions with random traffic |
 
 These tests use a codeword link model (`ualink_dl_tb_cw_link`): one DL Flit or one control
 flit per flit time, with delay, FEC interleave groups, and errors in one codeword or a
 whole group. `ualink_dl_tb_partner` replaces one transmitter by flits written by hand.
-`ualink_dl_tb_ack_watch` checks every Ack from the traffic alone. The link model creates RS indications only; it is no model of the PL.
+`ualink_dl_tb_ack_watch` checks every Ack on links without errors. `ualink_dl_llr_checker`
+in each endpoint checks every flit that is sent, replays included, only from what crossed
+the ports; it uses no register, function or header type of the DL. The link model creates RS indications only; it is no model of the PL.
 
 ## Verification status
 
-- Release 2, M1 and M2 (Verilator 5.054, seeds 1 to 20): 12 Release 1 tests and 18
-  Release 2 tests pass. Of 30 faults put into scratch copies, the Release 2 tests found
-  29. The last one removed the range check for Acks, which changes nothing, because the
-  check against the content of the buffer is stricter.
-- The DL team reported on 29 December 2026 that all tests of M1 pass on VCS. M2 has not
+- Release 2, M1 to M4 (Verilator 5.054, seeds 1 to 20, the 1 ms test with 4 seeds): 12
+  Release 1 tests and 34 Release 2 tests pass.
+- Faults put into scratch copies: 29 of 30 found for M1 and M2, 33 of 36 for M3 and M4.
+  The other four change nothing that can be seen on the link: the range checks for Acks and
+  requests (the check against the buffer is stricter), clearing Rx_bad_crc_count at the
+  limit (the recovery clears it anyway), and packing one payload during a replay.
+- The DL team reported on 29 December 2026 that all tests of M1 pass. M2 to M4 have not
   run on VCS yet, and the TL + DL integration bench was not simulated with Release 2.
 - Release 1: the first eight tests pass on VCS with seeds 1 to 20, as reported by the DL team on
   24 December 2026. The four receive tests at the end of the table and `COV=1` have
@@ -138,6 +161,16 @@ whole group. `ualink_dl_tb_partner` replaces one transmitter by flits written by
 - Expected values come from a separate Python model, not from UALink.
 - When reading the VCS logs, look first at: `process::kill()` and restart in `ualink_dl_worker`, the
   covergroups, and the `uvm_analysis_imp_decl` classes.
+
+## Limits of Release 2
+
+- The rules for `Rx_replay_limit` are implemented as written (6.6.6.4). In the reference model
+  they delivered wrong data in 31 of 300 runs with 12 flit times of delay and 20% CRC
+  errors, in 2 of 300 with 5%, and never with delays of 1 and 4.
+- Flits that vanish without a CRC error are found by three bits of the number. Eight in a
+  row can stay unnoticed, and at the wrap from 511 to 1 already seven, because number 0
+  is not used. This follows from 6.6.4.1.
+- With `tl_tx_export` the TL is never stalled (6.6.1): its flits wait in `tl_in_fifo`.
 
 ## Limits of Release 1
 

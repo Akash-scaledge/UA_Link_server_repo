@@ -75,6 +75,13 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
   bit corrupt_group[int unsigned];
   bit lose_group[int unsigned];
 
+  // Disturbs the next flits of one kind, whenever they come
+  bit [2:0]    corrupt_op;
+  int unsigned corrupt_op_next;          // number of flits, 0 = none
+
+  // Random CRC errors, in 1/1000 of the DL Flits
+  int unsigned corrupt_rate;
+
   // Scripted partner: the flits of the connected DL are replaced by script[], and by
   // idle_flit when script[] is empty. See ualink_dl_tb_partner.
   bit            scripted;
@@ -83,6 +90,11 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
 
   int unsigned n_codewords;              // since the last restart
   int unsigned n_ctrl;
+  int unsigned n_corrupted;              // since the start of the test
+  int unsigned n_requests;               // Replay Requests that the DL sent
+
+  protected int unsigned m_request_group;
+  protected bit          m_request_seen;
 
   protected ualink_dl_flit        m_sent;        // in the current flit time
   protected ualink_dl_tb_codeword m_line[$];     // on the way
@@ -97,8 +109,9 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
 
   virtual function void restart();
     super.restart();
-    m_sent      = null;
-    n_codewords = 0;
+    m_sent         = null;
+    n_codewords    = 0;
+    m_request_seen = 0;
     m_line.delete();
     -> m_restart;
   endfunction
@@ -130,6 +143,9 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
         @(m_restart);
       join_any
       disable fork;
+      // collect() may have run once more in the time step of the restart
+      n_codewords = 0;
+      m_line.delete();
     end
   endtask
 
@@ -150,16 +166,47 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
     cw.due   = $realtime + (delay_slots * slot_ps + extra_delay_ps) * 1ps;
     cw.lost  = lose_cw.exists(cw.index) || lose_group.exists(cw.group);
     n_codewords++;
+    if (m_sent != null) check_request(cw.group);
     if (scripted) m_sent = (script.size() > 0) ? script.pop_front() : idle_flit;
     if (m_sent == null) n_ctrl++;
     else begin
       if (!$cast(cw.flit, m_sent.clone())) `uvm_fatal("DL_LINK", "clone failed")
-      if (corrupt_cw.exists(cw.index) || corrupt_group.exists(cw.group))
+      if (is_disturbed(cw)) begin
         cw.flit.raw[$urandom_range(UALINK_DL_FLIT_BYTES - 1, 0)] ^= 8'(1 << $urandom_range(7, 0));
+        n_corrupted++;
+      end
       m_sent = null;
     end
     m_line.push_back(cw);
     cw_ap.write(cw);
+  endfunction
+
+  protected virtual function bit is_disturbed(ualink_dl_tb_codeword cw);
+    if (corrupt_op_next > 0 && cw.flit.raw[626][7:5] == corrupt_op) begin
+      corrupt_op_next--;
+      return 1;
+    end
+    if (corrupt_rate > 0 && $urandom_range(999, 0) < corrupt_rate) return 1;
+    return corrupt_cw.exists(cw.index) || corrupt_group.exists(cw.group);
+  endfunction
+
+  // At most one Replay Request in each codeword group (spec 6.6.1, 6.6.6.7)
+  protected virtual function void check_request(int unsigned group);
+    if (m_sent.raw[626][7:5] != 3'b011) return;
+    if (m_request_seen && m_request_group == group)
+      `uvm_error("DL_LINK", $sformatf("two Replay Requests in codeword group %0d", group))
+    m_request_seen  = 1;
+    m_request_group = group;
+    n_requests++;
+  endfunction
+
+  // The n DL Flits from the one that is sent after offset more flit times
+  virtual function void corrupt_next(int unsigned n = 1, int unsigned offset = 0);
+    for (int unsigned i = 0; i < n; i++) corrupt_cw[n_codewords + offset + i] = 1;
+  endfunction
+
+  virtual function void lose_next(int unsigned n = 1, int unsigned offset = 0);
+    for (int unsigned i = 0; i < n; i++) lose_cw[n_codewords + offset + i] = 1;
   endfunction
 
   protected virtual task deliver();
@@ -168,6 +215,7 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
     forever begin
       while (m_line.size() == 0) @(m_new_cw);
       if (m_line[0].due > $realtime) #(m_line[0].due - $realtime);
+      if (m_line.size() == 0) continue;     // restart() in between
       cw = m_line.pop_front();
       if (cw.lost) continue;
       if (cw.flit != null) out_ap.write(cw.flit);

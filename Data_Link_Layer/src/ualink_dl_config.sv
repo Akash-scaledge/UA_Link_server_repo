@@ -34,6 +34,14 @@ class ualink_dl_config extends uvm_object;
   // one round trip in flit times.
   int unsigned replay_depth      = 64;
 
+  // Rx_replay_limit (spec 6.6.4.6), 1 to 255. It should be twice the round trip in flit
+  // times.
+  int unsigned rx_replay_limit   = 50;
+
+  // Tx_ack_time_out in flit times (spec 6.6.5.8). 0 selects the default of the
+  // specification, 1 ms. Any other value is a test setting.
+  int unsigned ack_time_out      = 0;
+
   // Rx replay buffer: fill level that is reported as an error, and flit times until a
   // flit is consumed (for tests, normally 0)
   int unsigned rx_buffer_level   = 64;
@@ -51,6 +59,8 @@ class ualink_dl_config extends uvm_object;
     `uvm_field_int(auto_enable,       UVM_DEFAULT)
     `uvm_field_int(cw_interleave,     UVM_DEFAULT | UVM_DEC)
     `uvm_field_int(replay_depth,      UVM_DEFAULT | UVM_DEC)
+    `uvm_field_int(rx_replay_limit,   UVM_DEFAULT | UVM_DEC)
+    `uvm_field_int(ack_time_out,      UVM_DEFAULT | UVM_DEC)
     `uvm_field_int(rx_buffer_level,   UVM_DEFAULT | UVM_DEC)
     `uvm_field_int(rx_consume_delay,  UVM_DEFAULT | UVM_DEC)
     `uvm_field_int(checker_enable,    UVM_DEFAULT)
@@ -67,7 +77,15 @@ class ualink_dl_config extends uvm_object;
     if (tl_tx_fifo_depth < 2) return "tl_tx_fifo_depth must be at least 2";
     if (!(cw_interleave inside {1, 2, 4})) return "cw_interleave must be 1, 2 or 4";
     if (!(replay_depth inside {[1:255]}))  return "replay_depth must be 1 to 255";
+    if (!(rx_replay_limit inside {[1:255]})) return "rx_replay_limit must be 1 to 255";
+    if (get_ack_time_out() >= (1 << 24) || get_ack_time_out() == 0) return "ack_time_out must fit into 24 bits";
     return "";
+  endfunction
+
+  // Flit times until the link goes down without an Ack
+  virtual function int unsigned get_ack_time_out();
+    if (ack_time_out != 0) return ack_time_out;
+    return 1_000_000_000 / (UALINK_DL_TICKS_PER_FLIT * tick_ps);     // 1 ms
   endfunction
 
 endclass: ualink_dl_config

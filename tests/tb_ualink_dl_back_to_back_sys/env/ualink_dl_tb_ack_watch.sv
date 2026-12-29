@@ -13,8 +13,8 @@
 //   - the transmitter never has more unacknowledged flits than its buffer holds
 //
 // It counts flits and reads the header bits itself. It has no access to the DL and uses
-// none of its sequence number functions. Valid for links without errors only; the
-// checker for replay follows with milestone M6.
+// none of its sequence number functions. Valid for links without errors only;
+// with replay ualink_dl_llr_checker checks the Acks.
 // ----------------------------------------------------------------------------
 class ualink_dl_tb_ack_watch extends uvm_component;
 

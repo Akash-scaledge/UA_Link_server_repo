@@ -7,7 +7,8 @@
 //   DL Fault -> DL Idle   the RS indicates no fault
 //   DL Idle  -> DL NOP    enabled by the higher layer
 //   DL NOP   -> DL Up     ten NOP Flits sent and two consecutive DL Flits received
-//   DL Up    -> DL Idle   four consecutive control flits, or error containment
+//   DL Up    -> DL Idle   four consecutive control flits, error containment,
+//                         or ack timeout
 //   any      -> DL Fault  local or remote fault, or reset
 //
 // The inputs are only recorded. ualink_dl_slot_engine calls update() once per flit
@@ -30,6 +31,7 @@ class ualink_dl_link_state extends uvm_component;
   protected ualink_dl_rs_ind_e m_fault_kind;
   protected bit                m_enable;
   protected bit                m_containment;
+  protected bit                m_ack_timeout;
   protected int unsigned       m_nops_sent;        // in DL NOP
   protected int unsigned       m_flits_rcvd;       // consecutive
   protected int unsigned       m_ctrl_flits;       // consecutive
@@ -44,6 +46,7 @@ class ualink_dl_link_state extends uvm_component;
     m_fault_seen  = 0;
     m_enable      = cfg.auto_enable;
     m_containment = 0;
+    m_ack_timeout = 0;
     m_nops_sent   = 0;
     m_flits_rcvd  = 0;
     m_ctrl_flits  = 0;
@@ -73,6 +76,11 @@ class ualink_dl_link_state extends uvm_component;
   virtual function void error_containment();
     if (m_state == UALINK_DL_UP) m_containment = 1;
     else `uvm_info("DL_LINK", {"error containment event ignored in state ", m_state.name()}, UVM_LOW)
+  endfunction
+
+  // Tx_ack_counter reached 0 (6.6.6.8)
+  virtual function void ack_timeout();
+    m_ack_timeout = 1;
   endfunction
 
   virtual function void rs_indication(ualink_dl_rs_ind_e kind);
@@ -130,6 +138,10 @@ class ualink_dl_link_state extends uvm_component;
           next   = UALINK_DL_IDLE;
           reason = UALINK_DL_WHY_CONTAINMENT;
         end
+        else if (m_ack_timeout) begin
+          next   = UALINK_DL_IDLE;
+          reason = UALINK_DL_WHY_ACK_TIMEOUT;
+        end
         else if (m_ctrl_flits >= UALINK_DL_DOWN_CTRL_FLITS) begin
           next   = UALINK_DL_IDLE;
           reason = UALINK_DL_WHY_CTRL_FLITS;
@@ -139,6 +151,7 @@ class ualink_dl_link_state extends uvm_component;
 
     m_fault_seen  = 0;
     m_containment = 0;
+    m_ack_timeout = 0;
     if (next == m_state) return 0;
 
     if (next == UALINK_DL_NOP) begin        // count only what happens in DL NOP

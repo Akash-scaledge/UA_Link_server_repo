@@ -9,8 +9,8 @@
 //   dl_tx_ap      -> DL Flits for the PL       (ualink_dl_flit)
 //   dl_rx_export  <- DL Flits from the PL      (ualink_dl_flit)
 //
-// Release 2 mode (cfg.llr_enable) adds NOP Flits, Acks, the DL link states and, step
-// by step, link level replay. It has two more ports, which may stay unconnected:
+// Release 2 mode (cfg.llr_enable) adds NOP Flits, the DL link states and link level
+// replay. It has two more ports, which may stay unconnected:
 //   rs_ind_export  <- indications of the RS     (ualink_dl_rs_item)
 //   link_status_ap -> changes of the link state (ualink_dl_link_status)
 //
@@ -44,6 +44,7 @@ class ualink_dl_env extends uvm_env;
   ualink_dl_slot_engine  slot_engine;
   ualink_dl_link_state   link_state;
   ualink_dl_llr_coverage llr_coverage;
+  ualink_dl_llr_checker  llr_checker;  // takes the place of tx_checker
   ualink_dl_slot_info    slot_info;    // may be replaced before connect_phase by a PL or a model
 
   function new(string name = "ualink_dl_env", uvm_component parent = null);
@@ -69,7 +70,8 @@ class ualink_dl_env extends uvm_env;
     rx_agent     = ualink_dl_rx_agent::type_id::create("rx_agent", this);
     tx_agent.cfg = cfg;
     rx_agent.cfg = cfg;
-    if (cfg.checker_enable)  tx_checker = ualink_dl_tx_checker::type_id::create("tx_checker", this);
+    if (cfg.checker_enable && !cfg.llr_enable) tx_checker  = ualink_dl_tx_checker::type_id::create("tx_checker", this);
+    if (cfg.checker_enable && cfg.llr_enable)  llr_checker = ualink_dl_llr_checker::type_id::create("llr_checker", this);
     if (cfg.coverage_enable) coverage   = ualink_dl_coverage::type_id::create("coverage", this);
     if (cfg.llr_enable) begin
       rs_ind_export   = new("rs_ind_export", this);
@@ -107,13 +109,18 @@ class ualink_dl_env extends uvm_env;
       slot_engine.rx_agent     = rx_agent;
       slot_engine.link_state   = link_state;
       slot_engine.slot_info    = slot_info;
-      slot_engine.tx_checker   = tx_checker;
+      slot_engine.checker_llr  = llr_checker;
       slot_engine.coverage     = coverage;
       slot_engine.llr_coverage = llr_coverage;
       tx_agent.tx_ctrl.cov     = llr_coverage;
       rx_agent.rx_ctrl.cov     = llr_coverage;
       rx_agent.rx_ctrl.tx_ctrl = tx_agent.tx_ctrl;
-      if (tx_checker != null) tx_checker.llr_mode = 1;
+      if (llr_checker != null) begin
+        llr_checker.cfg = cfg;
+        tx_agent.accepted_ap.connect(llr_checker.tl_imp);
+        tx_agent.dl_ap.connect(llr_checker.dl_imp);
+        dl_rx_export.connect(llr_checker.rx_imp);
+      end
     end
   endfunction
 
@@ -165,7 +172,8 @@ class ualink_dl_env extends uvm_env;
     rx_agent.stop_threads();
     tx_agent.clear_fifos();
     rx_agent.clear_fifos();
-    if (tx_checker != null) tx_checker.reset();
+    if (tx_checker != null)  tx_checker.reset();
+    if (llr_checker != null) llr_checker.reset();
     if (coverage != null)   coverage.reset();
     if (cfg.llr_enable) begin
       link_state.clear_state();
@@ -184,7 +192,7 @@ class ualink_dl_env extends uvm_env;
                                      (tx_agent.tx_ctrl == null) ? 0 : tx_agent.tx_ctrl.n_outstanding()))
     if (!rx_agent.is_idle())
       `uvm_error("DL_END", "receive path still holds an incomplete TL Flit or unread DL Flits")
-    if (tx_checker != null && !tx_checker.is_idle())
+    if ((tx_checker != null && !tx_checker.is_idle()) || (llr_checker != null && !llr_checker.is_idle()))
       `uvm_error("DL_END", "accepted TL Flits are missing from the transmitted DL Flits")
   endfunction
 
@@ -204,16 +212,21 @@ class ualink_dl_env extends uvm_env;
   endfunction
 
   protected virtual function void report_llr();
-    `uvm_info("DL_STATS", $sformatf("TX: %0d payload and %0d NOP Flits; headers: %0d Explicit, %0d Ack; %0d TL Flits not acknowledged at link down",
-                                    tx_agent.tx_ctrl.n_payload, tx_agent.tx_ctrl.n_nop, tx_agent.tx_ctrl.n_explicit,
-                                    tx_agent.tx_ctrl.n_acks, slot_engine.n_lost), UVM_LOW)
-    `uvm_info("DL_STATS", $sformatf("Tx replay buffer: at most %0d of %0d entries used, no space in %0d flit times; %0d Acks received, %0d ignored; Rx replay buffer: at most %0d used",
-                                    tx_agent.tx_ctrl.buffer.max_outstanding, cfg.replay_depth, tx_agent.tx_ctrl.n_full,
-                                    rx_agent.rx_ctrl.n_acks, rx_agent.rx_ctrl.n_acks_ignored, rx_agent.rx_buffer.max_used), UVM_LOW)
-    `uvm_info("DL_STATS", $sformatf("RX: %0d TL Flits; %0d payload and %0d NOP Flits accepted, %0d CRC / %0d header / %0d sequence errors, %0d dropped, %0d ignored while link down%s",
-                                    rx_agent.unpacker.n_tl_flits, rx_agent.rx_ctrl.n_payload, rx_agent.rx_ctrl.n_nop,
-                                    rx_agent.rx_ctrl.n_bad_crc, rx_agent.rx_ctrl.n_bad_hdr, rx_agent.rx_ctrl.n_bad_seq,
-                                    rx_agent.rx_ctrl.n_dropped, slot_engine.n_ignored, is_halted() ? ", STOPPED" : ""), UVM_LOW)
+    ualink_dl_tx_ctrl tx = tx_agent.tx_ctrl;
+    ualink_dl_rx_ctrl rx = rx_agent.rx_ctrl;
+    `uvm_info("DL_STATS", $sformatf("TX: %0d new, %0d replayed, %0d NOP Flits; headers: %0d Explicit, %0d Ack, %0d Replay Request; %0d replays; %0d TL Flits not acknowledged at link down",
+                                    tx.n_payload, tx.n_replayed, tx.n_nop, tx.n_explicit, tx.n_acks, tx.n_requests, tx.n_replays,
+                                    slot_engine.n_lost), UVM_LOW)
+    `uvm_info("DL_STATS", $sformatf("Tx replay buffer: at most %0d of %0d entries used, no space in %0d flit times; Rx replay buffer: at most %0d used",
+                                    tx.buffer.max_outstanding, cfg.replay_depth, tx.n_full, rx_agent.rx_buffer.max_used), UVM_LOW)
+    `uvm_info("DL_STATS", $sformatf("RX: %0d TL Flits; %0d payload and %0d NOP Flits accepted, %0d dropped, %0d CRC errors, %0d illegal headers, %0d ignored while link down",
+                                    rx_agent.unpacker.n_tl_flits, rx.n_payload, rx.n_nop, rx.n_dropped, rx.n_bad_crc, rx.n_bad_hdr,
+                                    slot_engine.n_ignored), UVM_LOW)
+    `uvm_info("DL_STATS", $sformatf("RX: replay state entered %0d times, limit reached %0d times; Acks: %0d received, %0d ignored; Replay Requests: %0d received, %0d ignored by the window, %0d by their number",
+                                    rx.n_replay_entries, rx.n_limit, rx.n_acks, rx.n_acks_ignored, rx.n_requests,
+                                    rx.n_requests_window, rx.n_requests_ignored), UVM_LOW)
+    if (cfg.ack_time_out != 0)
+      `uvm_info("DL_STATS", $sformatf("Test setting: ack timeout of %0d flit times instead of 1 ms", cfg.ack_time_out), UVM_LOW)
   endfunction
 
 endclass: ualink_dl_env

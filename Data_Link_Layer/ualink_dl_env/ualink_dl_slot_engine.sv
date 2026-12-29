@@ -6,7 +6,7 @@
 // it runs these steps, in this order:
 //
 //   1. process received DL Flits and RS indications, in the order of arrival
-//   2. ack timer                                             (milestone M4)
+//   2. ack timer
 //   3. update the link state; clear both directions when the link goes down
 //   4. choose source and header, add the CRC and send        (ualink_dl_tx_ctrl)
 //   5. pack the next payload during the rest of the flit time
@@ -22,7 +22,7 @@ class ualink_dl_slot_engine extends ualink_dl_worker;
   ualink_dl_rx_agent     rx_agent;
   ualink_dl_link_state   link_state;
   ualink_dl_slot_info    slot_info;
-  ualink_dl_tx_checker   tx_checker;     // or null
+  ualink_dl_llr_checker  checker_llr;    // or null
   ualink_dl_coverage     coverage;       // or null
   ualink_dl_llr_coverage llr_coverage;   // or null
 
@@ -49,6 +49,7 @@ class ualink_dl_slot_engine extends ualink_dl_worker;
     forever begin
       n_slots++;
       receive();
+      if (link_state.is_up() && tx_agent.tx_ctrl.tick()) link_state.ack_timeout();
       update_link();
       transmit();
       tx_agent.tx_ctrl.check_rules(rx_agent.rx_ctrl.get_last_ack());
@@ -84,6 +85,8 @@ class ualink_dl_slot_engine extends ualink_dl_worker;
     status.from_state = from_state;
     status.to_state   = link_state.get_state();
     status.reason     = reason;
+    if (!was_active && link_state.is_active() && checker_llr != null) checker_llr.start_session();
+    if (link_state.is_up()) tx_agent.tx_ctrl.arm_ack_timer();
     if (was_active && !link_state.is_active()) status.n_lost = end_session(from_state == UALINK_DL_UP);
     if (llr_coverage != null) llr_coverage.sample_link(status);
     `uvm_info("DL_LINK", $sformatf("%s%s", status.convert2string(),
@@ -97,17 +100,17 @@ class ualink_dl_slot_engine extends ualink_dl_worker;
   protected virtual function int unsigned end_session(bit was_up);
     end_session = tx_agent.end_session(was_up);
     rx_agent.end_session();
-    if (tx_checker != null) tx_checker.end_session(was_up);
-    if (coverage != null)   coverage.reset();
+    if (checker_llr != null) checker_llr.end_session(was_up);
+    if (coverage != null)    coverage.reset();
     n_lost += end_session;
   endfunction
 
   protected virtual function void transmit();
     bit          blocked;
-    int unsigned group;                  // needed for Replay Requests (M3)
+    int unsigned group;
     slot_info.next_slot(blocked, group);
     if (blocked || !link_state.is_active()) return;
-    if (tx_agent.tx_ctrl.send(link_state.is_up(), rx_agent.rx_ctrl.get_last_seq())) link_state.nop_sent();
+    if (tx_agent.tx_ctrl.send(link_state.is_up(), rx_agent.rx_ctrl.get_last_seq(), group)) link_state.nop_sent();
   endfunction
 
 endclass: ualink_dl_slot_engine

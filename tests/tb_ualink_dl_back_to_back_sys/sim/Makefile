@@ -78,7 +78,7 @@ REGRESS_TESTS := \
  ualink_dl_hdr_error_test \
  ualink_dl_nop_test
 
-# Release 2 (cfg.llr_enable = 1), milestones M1 and M2
+# Release 2 (cfg.llr_enable = 1), milestones M1 to M4
 R2_TESTS := \
  ualink_dl_header_golden_test \
  ualink_dl_explicit_interval_test \
@@ -97,7 +97,23 @@ R2_TESTS := \
  ualink_dl_seq_invalid_test \
  ualink_dl_reserve_commit_test \
  ualink_dl_buffer_full_test \
- ualink_dl_rx_buffer_test
+ ualink_dl_rx_buffer_test \
+ ualink_dl_replay_golden_test \
+ ualink_dl_replay_one_test \
+ ualink_dl_replay_many_test \
+ ualink_dl_replay_traffic_test \
+ ualink_dl_request_groups_test \
+ ualink_dl_request_lost_test \
+ ualink_dl_request_invalid_test \
+ ualink_dl_request_window_test \
+ ualink_dl_ack_in_replay_test \
+ ualink_dl_replay_first_lost_test \
+ ualink_dl_crc_burst_test \
+ ualink_dl_silent_loss_test \
+ ualink_dl_ack_timeout_test \
+ ualink_dl_ack_timeout_default_test \
+ ualink_dl_reset_in_replay_test \
+ ualink_dl_random_errors_test
 
 ###############################################################################
 # Defines

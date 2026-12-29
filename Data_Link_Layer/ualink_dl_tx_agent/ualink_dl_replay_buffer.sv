@@ -26,6 +26,9 @@ endclass: ualink_dl_replay_entry
 //        -> free          retire(), acknowledged
 // At most one entry is reserved or ready. release() gives an unused one back.
 //
+// A replay walks over the outstanding entries: start_replay(), then next_replay() until
+// n_to_replay() is 0. It changes no entry.
+//
 // Only outstanding entries are in "TxReplay" in the words of the specification.
 // The buffer is called by ualink_dl_tx_ctrl only.
 // ----------------------------------------------------------------------------
@@ -41,6 +44,9 @@ class ualink_dl_replay_buffer extends uvm_component;
   protected ualink_dl_replay_entry m_next;         // reserved or ready
   protected next_state_e           m_next_state;
 
+  protected int unsigned           m_pos;          // next entry to replay
+  protected bit                    m_replaying;
+
   int unsigned max_outstanding;                    // statistics
 
   function new(string name = "ualink_dl_replay_buffer", uvm_component parent = null);
@@ -51,6 +57,8 @@ class ualink_dl_replay_buffer extends uvm_component;
     m_out.delete();
     m_next       = null;
     m_next_state = NEXT_NONE;
+    m_pos        = 0;
+    m_replaying  = 0;
   endfunction
 
   virtual function int unsigned n_outstanding();
@@ -106,10 +114,30 @@ class ualink_dl_replay_buffer extends uvm_component;
     if (m_out.size() > max_outstanding) max_outstanding = m_out.size();
   endfunction
 
-  // Removes the n oldest entries.
+  // Replay from the entry number first (0 = the oldest one) to the newest
+  virtual function void start_replay(int unsigned first);
+    if (first >= m_out.size()) `uvm_fatal("DL_TXBUF", "replay of an entry that does not exist")
+    m_pos       = first;
+    m_replaying = 1;
+  endfunction
+
+  virtual function int unsigned n_to_replay();
+    return m_replaying ? m_out.size() - m_pos : 0;
+  endfunction
+
+  virtual function ualink_dl_replay_entry next_replay();
+    next_replay = m_out[m_pos];
+    m_pos++;
+    if (m_pos == m_out.size()) m_replaying = 0;
+  endfunction
+
+  // Removes the n oldest entries. A replay goes on with the oldest one that is left and
+  // not replayed yet (assumption Q7).
   virtual function void retire(int unsigned n);
     if (n > m_out.size()) `uvm_fatal("DL_TXBUF", "more entries acknowledged than outstanding")
     repeat (n) void'(m_out.pop_front());
+    m_pos = (n > m_pos) ? 0 : m_pos - n;
+    if (m_pos >= m_out.size()) m_replaying = 0;
   endfunction
 
 endclass: ualink_dl_replay_buffer

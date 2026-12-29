@@ -34,6 +34,8 @@ package ualink_dl_tb_pkg;
   `include "ualink_dl_llr_nop_tests.sv"
   `include "ualink_dl_llr_ack_tests.sv"
   `include "ualink_dl_llr_buffer_tests.sv"
+  `include "ualink_dl_llr_replay_tests.sv"
+  `include "ualink_dl_llr_recovery_tests.sv"
 
 endpackage: ualink_dl_tb_pkg
 
