@@ -16,6 +16,13 @@ class upli_mem_wr_seq extends uvm_sequence #(ualink_upli_orignator_transaction);
   int unsigned num_beats  = 1;   // 1..4
   bit          partial_be = 0;
 
+  // [hex-data] 1: write the words below, repeating, instead of random data.
+  // Each beat and each Write starts one word later than the one before, so
+  // swapped beats and bytes that should have kept their old value still show up.
+  bit              hex_data = 0;
+  bit [31:0]       hex_words[5] = '{32'hDEADBEEF, 32'h00C0FFEE, 32'h0BADBEEF, 32'hCAFEBABE, 32'hFEEDFACE};
+  static int unsigned hex_start = 0;
+
   function new(string name = "upli_mem_wr_seq");
     super.new(name);
   endfunction
@@ -43,6 +50,12 @@ class upli_mem_wr_seq extends uvm_sequence #(ualink_upli_orignator_transaction);
           if (!local::partial_be) foreach (orig_data_byte_en[i]) orig_data_byte_en[i] == {64{1'b1}};
         })
       `uvm_fatal(get_type_name(), "Randomization of upli_mem_wr_seq request failed")
+    if (hex_data) begin                     // [hex-data] replace the random data
+      foreach (req.orig_data[b])
+        for (int i = 0; i < 16; i++)
+          req.orig_data[b][32*i +: 32] = hex_words[(hex_start + 16*b + i) % 5];
+      hex_start = (hex_start + 1) % 5;
+    end
     finish_item(req);
   endtask: body
 

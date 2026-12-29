@@ -185,6 +185,7 @@ vpd:
 ###############################################################################
 # Tests that send traffic between A and B. All of them go through the DL.
 DL_TESTS := \
+ upli_credit_stall_test \
  upli_hndshk_test \
  upli_wr_test \
  upli_rd_wr_test \
@@ -214,7 +215,7 @@ OTHER_TESTS := \
 
 # The parity tests allow only a fixed time for each check and a replay can take longer, so
 # they get no random CRC errors. upli_parity_test runs with one corrupted DL Flit.
-DL_ERROR_TESTS := $(filter-out upli_parity_test upli_parity_drop_test,$(DL_TESTS))
+DL_ERROR_TESTS := $(filter-out upli_credit_stall_test upli_parity_test upli_parity_drop_test,$(DL_TESTS))
 
 # try <name> <test> <text the log must have> <plusargs>
 define TRY

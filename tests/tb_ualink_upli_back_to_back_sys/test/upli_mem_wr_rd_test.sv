@@ -52,6 +52,7 @@ class upli_mem_wr_rd_test extends upli_p2p_test;
     int n = 0;
     s = upli_mem_wr_seq::type_id::create("wr");
     s.addr = addr; s.num_beats = nb; s.partial_be = partial;
+    s.hex_data = !$test$plusargs("RAND_DATA");   // [hex-data] DEADBEEF, 00C0FFEE, ...; +RAND_DATA=1: random
     s.start(m_env.upli_env.upli_orignator_agent[0].orig_sequencer);
     foreach (s.req.orig_data[b])
       for (int i = 0; i < 64; i++)
