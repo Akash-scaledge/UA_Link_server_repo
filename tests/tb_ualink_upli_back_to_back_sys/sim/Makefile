@@ -13,6 +13,7 @@ TB_DIR        := $(TEST_DIR)/tb_ualink_upli_back_to_back_sys
 
 INCLUDE_DIR   := $(ROOT_DIR)/ualink_include
 SRC_DIR       := $(ROOT_DIR)/src
+DL_DIR        := $(ROOT_DIR)/Data_Link_Layer
 
 ###############################################################################
 # Include Paths
@@ -30,6 +31,12 @@ INCL := \
  +incdir+$(ROOT_DIR)/Transaction_Layer/ualink_tl_common \
  +incdir+$(ROOT_DIR)/Transaction_Layer/ualink_tl_rx_flit_transactor \
  +incdir+$(ROOT_DIR)/Transaction_Layer/ualink_tl_adapter \
+ +incdir+$(DL_DIR)/package \
+ +incdir+$(DL_DIR)/src \
+ +incdir+$(DL_DIR)/ualink_dl_tx_agent \
+ +incdir+$(DL_DIR)/ualink_dl_rx_agent \
+ +incdir+$(DL_DIR)/ualink_dl_env \
+ +incdir+$(TEST_DIR)/tb_ualink_dl_back_to_back_sys/env \
  +incdir+$(SRC_DIR) \
  +incdir+$(TB_DIR)/env \
  +incdir+$(TB_DIR)/test \
@@ -58,16 +65,20 @@ TOP_SV := \
 UVM_TEST  ?= ualink_upli_base_test
 TOP       := ualink_upli_top   # module name in top/ualink_upli_top.sv
 VERBOSITY ?= UVM_LOW
-TIMEOUT   ?= 20000
+TIMEOUT   ?= 1000000
 ITERATIONS ?= 1
+SEED      ?= 1
 
 SEEDS := $(shell shuf -i 1-100000 -n $(ITERATIONS))
 
 ###############################################################################
 # Defines
 ###############################################################################
+# UALINK_DL_TL_HAS_MSG_IND: ualink_tl_transaction has the field msg_ind. Without it the DL
+# sends TL messages (credit release complete, poison) as ordinary data.
 DEFINES := \
  +define+UALINK_UPLI \
+ +define+UALINK_DL_TL_HAS_MSG_IND \
  +define+UPLI_CLK_PERIOD_NS=10 \
  +define+UPLI_RESET_DEASSERT_NS=100 \
  +define+UVM_NO_DEPRECATED \
@@ -172,22 +183,68 @@ vpd:
 ###############################################################################
 # Regression
 ###############################################################################
-REGRESS_TESTS := \
- ualink_upli_base_test \
- ualink_upli_back_to_back_test
+# Tests that send traffic between A and B. All of them go through the DL.
+DL_TESTS := \
+ upli_hndshk_test \
+ upli_wr_test \
+ upli_rd_wr_test \
+ upli_p2p_test \
+ upli_credit_return_test \
+ upli_mem_wr_rd_test \
+ upli_sb_rand_test \
+ upli_credit_init_test \
+ upli_parity_test \
+ upli_parity_drop_test \
+ upli_spec_rules_test \
+ upli_vc_credit_test \
+ upli_b2a_test \
+ upli_bidir_test \
+ ualink_tl_flit_test \
+ ualink_tl_bidir_rand_test
 
-regress: clean comp
-	@for test in $(REGRESS_TESTS); do \
-		for seed in $(SEEDS); do \
-			mkdir -p $$test; \
-			echo "Running $$test SEED=$$seed"; \
-			./simv -l $$test/$$test_$$seed.log \
-			 +ntb_random_seed=$$seed \
-			 +UVM_TESTNAME=$$test \
-			 +UVM_VERBOSITY=$(VERBOSITY) \
-			 +UVM_TIMEOUT=$(TIMEOUT); \
-		done \
-	done
+# No traffic from A to B: the base test and the tests of single TL blocks
+OTHER_TESTS := \
+ ualink_upli_base_test \
+ ualink_tl_control_codec_test \
+ ualink_tl_data_codec_test \
+ ualink_tl_rx_unpack_test \
+ ualink_tl_adapter_test \
+ ualink_tl_flow_control_test \
+ ualink_tl_tx_pack_test
+
+# The parity tests allow only a fixed time for each check and a replay can take longer, so
+# they get no random CRC errors. upli_parity_test runs with one corrupted DL Flit.
+DL_ERROR_TESTS := $(filter-out upli_parity_test upli_parity_drop_test,$(DL_TESTS))
+
+# try <name> <test> <text the log must have> <plusargs>
+define TRY
+	failed=0; runs=0; \
+	try() { \
+		log=$$1_$$2_$(SEED).log; runs=$$((runs + 1)); \
+		./simv -l $$log +ntb_random_seed=$(SEED) +UVM_TESTNAME=$$2 +UVM_VERBOSITY=$(VERBOSITY) \
+		 +UVM_TIMEOUT=$(TIMEOUT) $(SIM_ARGS) $$4 > /dev/null 2>&1; \
+		if grep -Eq "^UVM_ERROR : +0 *$$" $$log && grep -Eq "^UVM_FATAL : +0 *$$" $$log \
+		   && grep -Eq "$$3" $$log; then echo "PASSED  $$2 ($$1)"; \
+		else echo "FAILED  $$2 ($$1)  (see $$log)"; failed=$$((failed + 1)); fi; \
+	}
+endef
+
+RESULT = echo "$@, seed $(SEED): $$failed of $$runs runs failed"; [ $$failed -eq 0 ]
+
+# Every test, as "make run" runs it: no errors on the link
+regress: comp
+	@$(TRY); \
+	for test in $(DL_TESTS);    do try clean $$test "FLITs through the DL: [1-9]"; done; \
+	for test in $(OTHER_TESTS); do try clean $$test "UVM Report"; done; \
+	$(RESULT)
+
+# CRC errors on the link: 5% of all DL Flits, then one DL Flit. The replay repairs them.
+regress_dl_err: comp
+	@$(TRY); \
+	for test in $(DL_ERROR_TESTS); do try errors $$test "DL replay: [1-9][0-9]* DL Flits corrupted" +DL_CORRUPT_RATE=50; done; \
+	for test in upli_parity_test ualink_tl_flit_test; do \
+		try one $$test "DL replay: 1 DL Flits corrupted, 1 replays" +DL_CORRUPT_FLIT=5; done; \
+	$(RESULT)
 
 ###############################################################################
 # Clean
@@ -207,11 +264,16 @@ help:
 	@echo "  make run           Run single test"
 	@echo "  make fsdb          Run with FSDB"
 	@echo "  make vcd           Run with VCD"
-	@echo "  make regress       Run regression"
+	@echo "  make regress         Run all tests, through the DL"
+	@echo "  make regress_dl_err  Run with CRC errors on the link (DL replay)"
 	@echo "  make clean         Cleanup"
 	@echo ""
 	@echo "Variables:"
 	@echo "  UVM_TEST=<test>"
 	@echo "  VERBOSITY=UVM_LOW|UVM_MEDIUM|UVM_HIGH"
 	@echo "  TIMEOUT=<cycles>"
-	@echo "  ITERATIONS=<N>"
+	@echo "  ITERATIONS=<N>     runs of make run, random seeds"
+	@echo "  SEED=<N>           seed of the regress targets"
+	@echo "  SIM_ARGS=<plusargs>, for example:"
+	@echo "    +DL_CORRUPT_RATE=<n of 1000>"
+	@echo "    +DL_CORRUPT_FLIT=<n>  +DL_DELAY=<flit times>"

@@ -161,8 +161,9 @@ the ports; it uses no register, function or header type of the DL. The link mode
   limit (the recovery clears it anyway), and packing one payload during a replay.
 - The DL team reported on 29 December 2026 that all tests of M1 pass. M2 to M5 have not
   run on VCS yet.
-- The TL + DL integration bench passes with Release 2 on Verilator, also with CRC errors
-  (`tests/tb_ualink_tl_dl_back_to_back_sys/README.md`).
+- The UPLI, TL and DL together run in `tests/tb_ualink_upli_back_to_back_sys`, where
+  `ualink_upli_basic_env` creates one DL endpoint below each TL with `llr_enable = 1`. All its
+  tests pass on Verilator, also with CRC errors. Not run on VCS yet.
 - The functional coverage of Release 2 was not reviewed yet. It needs a VCS report.
 - Release 1: the first eight tests pass on VCS with seeds 1 to 20, as reported by the DL team on
   24 December 2026. The four receive tests at the end of the table and `COV=1` have
