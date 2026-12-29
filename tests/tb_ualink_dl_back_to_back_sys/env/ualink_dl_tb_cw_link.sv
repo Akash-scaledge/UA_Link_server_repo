@@ -95,6 +95,7 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
 
   protected int unsigned m_request_group;
   protected bit          m_request_seen;
+  protected int unsigned m_payload_count;
 
   protected ualink_dl_flit        m_sent;        // in the current flit time
   protected ualink_dl_tb_codeword m_line[$];     // on the way
@@ -187,6 +188,10 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
       return 1;
     end
     if (corrupt_rate > 0 && $urandom_range(999, 0) < corrupt_rate) return 1;
+    if (cw.flit.is_payload()) begin
+      m_payload_count++;
+      if (m_payload_count == corrupt_nth) return 1;       // from ualink_dl_tb_link, counts payload flits here
+    end
     return corrupt_cw.exists(cw.index) || corrupt_group.exists(cw.group);
   endfunction
 

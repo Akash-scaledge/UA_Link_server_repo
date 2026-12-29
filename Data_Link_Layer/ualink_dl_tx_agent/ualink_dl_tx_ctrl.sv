@@ -75,6 +75,11 @@ class ualink_dl_tx_ctrl extends uvm_component;
     return 0;
   endfunction
 
+  // More TL data could go into a payload now
+  virtual function bit has_space();
+    return !tx_replay && buffer.has_space();
+  endfunction
+
   // End of the packing. filled = 0: there was no TL data, the reservation is given back.
   virtual function void packing_done(bit filled, ualink_dl_flit flit, int unsigned n_tl);
     if (filled) buffer.set_ready(flit, n_tl);

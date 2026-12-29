@@ -16,6 +16,13 @@ class ualink_dl_dummy_tl_src extends uvm_component;
 
   int unsigned n_sent;
 
+  // Through tl_put_export of a DL in Release 2 mode, with put_dl set: a FLIT waits in
+  // put_q until the DL takes it. n_sent counts the FLITs that were taken.
+  ualink_dl_env         put_dl;
+  ualink_tl_transaction put_q[$];
+  ualink_dl_tl_flit     put_exp_q[$];
+  int unsigned          n_refused;
+
   function new(string name = "ualink_dl_dummy_tl_src", uvm_component parent = null);
     super.new(name, parent);
     flit_ap = new("flit_ap", this);
@@ -36,10 +43,28 @@ class ualink_dl_dummy_tl_src extends uvm_component;
       default:                exp.msg = 2'b00;
     endcase
     exp.id = n_sent;
+    if (put_dl != null) begin
+      put_q.push_back(txn);
+      put_exp_q.push_back(exp);
+      return;
+    end
     n_sent++;
 
     exp_ap.write(exp);
     flit_ap.write(txn);
+  endfunction
+
+  // Offers FLITs until the DL refuses one. Called again and again by the test.
+  virtual function void offer();
+    while (put_q.size() > 0) begin
+      if (!put_dl.tl_put_export.try_put(put_q[0])) begin
+        n_refused++;
+        return;
+      end
+      exp_ap.write(put_exp_q.pop_front());
+      void'(put_q.pop_front());
+      n_sent++;
+    end
   endfunction
 
   virtual function void send_random();

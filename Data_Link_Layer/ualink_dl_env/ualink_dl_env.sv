@@ -10,7 +10,9 @@
 //   dl_rx_export  <- DL Flits from the PL      (ualink_dl_flit)
 //
 // Release 2 mode (cfg.llr_enable) adds NOP Flits, the DL link states and link level
-// replay. It has two more ports, which may stay unconnected:
+// replay. It has three more ports, which may stay unconnected:
+//   tl_put_export  <- TL Flits, instead of tl_tx_export. try_put() returns 0 while the
+//                     DL cannot take one, so the TL is stalled as in spec 6.6.1.
 //   rs_ind_export  <- indications of the RS     (ualink_dl_rs_item)
 //   link_status_ap -> changes of the link state (ualink_dl_link_status)
 //
@@ -34,6 +36,7 @@ class ualink_dl_env extends uvm_env;
   // Release 2 mode. In Release 1 mode rs_ind_export is null and link_status_ap silent.
   uvm_analysis_export #(ualink_dl_rs_item)     rs_ind_export;
   uvm_analysis_port   #(ualink_dl_link_status) link_status_ap;
+  uvm_nonblocking_put_imp #(ualink_tl_transaction, ualink_dl_env) tl_put_export;
 
   ualink_dl_tx_agent   tx_agent;
   ualink_dl_rx_agent   rx_agent;
@@ -49,11 +52,12 @@ class ualink_dl_env extends uvm_env;
 
   function new(string name = "ualink_dl_env", uvm_component parent = null);
     super.new(name, parent);
-    tl_tx_export = new("tl_tx_export", this);
-    tl_rx_ap     = new("tl_rx_ap", this);
-    dl_tx_ap     = new("dl_tx_ap", this);
-    dl_rx_export = new("dl_rx_export", this);
+    tl_tx_export   = new("tl_tx_export", this);
+    tl_rx_ap       = new("tl_rx_ap", this);
+    dl_tx_ap       = new("dl_tx_ap", this);
+    dl_rx_export   = new("dl_rx_export", this);
     link_status_ap = new("link_status_ap", this);
+    tl_put_export  = new("tl_put_export", this);
   endfunction
 
   virtual function void build_phase(uvm_phase phase);
@@ -155,6 +159,16 @@ class ualink_dl_env extends uvm_env;
 
   virtual function bit is_link_up();
     return link_state != null && link_state.is_up();
+  endfunction
+
+  // For tl_put_export. Returns 1 when the TL Flit was taken. After 0 the TL keeps it and
+  // tries again later.
+  virtual function bit try_put(ualink_tl_transaction t);
+    return tx_agent.try_put(t, is_link_up());
+  endfunction
+
+  virtual function bit can_put();
+    return tx_agent.can_put(is_link_up());
   endfunction
 
   // The receiver stopped after an error and waits for reinit().

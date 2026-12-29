@@ -15,7 +15,8 @@ package ualink_tl_dl_tb_pkg;
 
   `uvm_analysis_imp_decl(_tl_dl)
 
-  `include "ualink_dl_tb_link.sv"     // from tb_ualink_dl_back_to_back_sys/env
+  `include "ualink_dl_tb_link.sv"     // these two from tb_ualink_dl_back_to_back_sys/env
+  `include "ualink_dl_tb_cw_link.sv"
   `include "ualink_tl_dl_link.sv"
   `include "ualink_tl_dl_env.sv"
 

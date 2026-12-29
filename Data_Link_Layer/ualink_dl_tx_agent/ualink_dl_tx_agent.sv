@@ -31,6 +31,11 @@ class ualink_dl_tx_agent extends uvm_component;
   protected bit m_overflowed;
   int unsigned  max_tl_in_level;
 
+  // Release 2 mode: the port that can refuse a TL Flit
+  protected bit m_use_put, m_use_analysis;     // which input the TL uses
+  protected bit m_in_put;
+  int unsigned  n_refused;
+
   function new(string name = "ualink_dl_tx_agent", uvm_component parent = null);
     super.new(name, parent);
     tl_export   = new("tl_export", this);
@@ -68,6 +73,9 @@ class ualink_dl_tx_agent extends uvm_component;
   // an analysis port, so a high level is reported; the flits are all kept.
   virtual function void write(ualink_tl_transaction t);
     int unsigned level = tl_in_fifo.used();
+    if (m_in_put) return;
+    m_use_analysis = 1;
+    check_inputs();
     if (level > max_tl_in_level) max_tl_in_level = level;
     if (level >= cfg.tl_in_error_level && !m_overflowed) begin
       m_overflowed = 1;
@@ -78,6 +86,37 @@ class ualink_dl_tx_agent extends uvm_component;
       m_warned = 1;
       `uvm_warning("DL_OVERFLOW", $sformatf("%0d TL Flits are waiting in tl_in_fifo", level))
     end
+  endfunction
+
+  // --------------------------------------------------------------------------
+  // Release 2 mode, for ualink_dl_env.tl_put_export (spec 6.6.1, 6.6.6.5)
+  // --------------------------------------------------------------------------
+  // A TL Flit is taken only in DL Up, not during a replay, when the Tx replay buffer has
+  // an entry for it, and when the small input stage in front of the packer has room.
+  virtual function bit can_put(bit link_up);
+    return link_up && tx_ctrl != null && tx_ctrl.has_space() && adapter.is_idle() &&
+           tl_in_fifo.used() + tl_tx_fifo.used() < cfg.tl_tx_fifo_depth;
+  endfunction
+
+  virtual function bit try_put(ualink_tl_transaction t, bit link_up);
+    m_use_put = 1;
+    check_inputs();
+    if (!can_put(link_up)) begin
+      n_refused++;
+      return 0;
+    end
+    m_in_put = 1;
+    tl_in_fifo.analysis_export.write(t);
+    m_in_put = 0;
+    return 1;
+  endfunction
+
+  // The order of the TL Flits would be undefined with both inputs.
+  protected function void check_inputs();
+    if (m_use_put && m_use_analysis)
+      `uvm_error("DL_TL_PORT", "the TL uses tl_tx_export and tl_put_export; connect only one of them")
+    if (m_use_put && !cfg.llr_enable)
+      `uvm_error("DL_TL_PORT", "tl_put_export needs cfg.llr_enable = 1")
   endfunction
 
   virtual function bit is_idle();

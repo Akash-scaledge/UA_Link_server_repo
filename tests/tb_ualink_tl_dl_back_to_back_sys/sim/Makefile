@@ -4,6 +4,7 @@
 #   make comp                                  compile only
 #   make run UVM_TEST=ualink_tl_flit_test      run one test
 #   make regress                               compile, run all tests, summary
+#   make regress_r2                            the same with DL Release 2 (replay)
 #   make help                                  all options
 ###############################################################################
 
@@ -80,6 +81,10 @@ REGRESS_TESTS := \
  ualink_tl_flit_test \
  ualink_tl_bidir_rand_test
 
+# Release 2 with random CRC errors. upli_parity_test allows only 600 ns for each check and
+# a recovery can take longer, so it gets one corrupted DL Flit instead.
+R2_ERROR_TESTS := $(filter-out upli_parity_test,$(REGRESS_TESTS))
+
 ###############################################################################
 # Defines
 ###############################################################################
@@ -129,7 +134,7 @@ RUN_OPTS := \
 ###############################################################################
 # Targets
 ###############################################################################
-.PHONY: all check comp run regress clean help
+.PHONY: all check comp run regress regress_r2 clean help
 
 all: comp run
 
@@ -160,11 +165,28 @@ regress: comp
 	echo "Seed $(SEED): $$failed of $$(($(words $(REGRESS_TESTS)) + 1)) runs failed"; \
 	[ $$failed -eq 0 ]
 
+# DL Release 2: no errors, CRC errors in 5% of the DL Flits in both directions, and one
+# corrupted DL Flit. The TL must not notice any of it.
+regress_r2: comp
+	@failed=0; runs=0; \
+	try() { \
+		log=r2_$$1_$$2_$(SEED).log; runs=$$((runs + 1)); \
+		./simv -l $$log +ntb_random_seed=$(SEED) +UVM_TESTNAME=$$2 $(RUN_OPTS) +DL_RELEASE2 $$4 > /dev/null 2>&1; \
+		if grep -Eq "^UVM_ERROR : +0 *$$" $$log && grep -Eq "^UVM_FATAL : +0 *$$" $$log \
+		   && grep -Eq "FLITs through the DL: [1-9]" $$log && grep -Eq "Release 2: $$3" $$log; then echo "PASSED  $$2 ($$1)"; \
+		else echo "FAILED  $$2 ($$1)  (see $$log)"; failed=$$((failed + 1)); fi; \
+	}; \
+	for test in $(REGRESS_TESTS);  do try clean  $$test "0 DL Flits corrupted, 0 replays"; done; \
+	for test in $(R2_ERROR_TESTS); do try errors $$test "[1-9][0-9]* DL Flits corrupted" +DL_CORRUPT_RATE=50; done; \
+	for test in upli_parity_test ualink_tl_flit_test; do try one $$test "1 DL Flits corrupted, 1 replays" +DL_CORRUPT_FLIT=5; done; \
+	echo "Release 2, seed $(SEED): $$failed of $$runs runs failed"; \
+	[ $$failed -eq 0 ]
+
 clean:
 	rm -rf simv simv.* csrc vc_hdrs.h ucli.key verdi_config_file *.log *.fsdb
 
 help:
-	@echo "Targets:   comp  run  regress  clean"
+	@echo "Targets:   comp  run  regress  regress_r2  clean"
 	@echo "Variables: UVM_TEST=<test>  SEED=<n>  VERBOSITY=UVM_LOW|UVM_MEDIUM|UVM_HIGH"
 	@echo "           SIM_ARGS=\"<more simv arguments>\"  TIMEOUT=<ns>"
 	@echo "           FSDB=1  compile with waveforms"

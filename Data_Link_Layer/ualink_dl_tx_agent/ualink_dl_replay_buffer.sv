@@ -83,6 +83,11 @@ class ualink_dl_replay_buffer extends uvm_component;
     return m_out[0].seq_no;
   endfunction
 
+  // An entry is reserved already, or can be reserved now
+  virtual function bit has_space();
+    return m_next_state == NEXT_RESERVED || (m_next_state == NEXT_NONE && m_out.size() < cfg.replay_depth);
+  endfunction
+
   // Returns 0 when the buffer is full or an entry is reserved already.
   virtual function bit reserve();
     if (m_next_state != NEXT_NONE || m_out.size() >= cfg.replay_depth) return 0;

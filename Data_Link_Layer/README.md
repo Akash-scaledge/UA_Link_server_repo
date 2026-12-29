@@ -1,4 +1,4 @@
-# UALink Data Link (DL) layer VIP, Release 1 and Release 2 (up to milestone M4)
+# UALink Data Link (DL) layer VIP, Release 1 and Release 2 (up to milestone M5)
 
 One reusable UVM endpoint, `ualink_dl_env`. It packs 64-byte TL Flits into
 640-byte DL Flits and unpacks them again (UALink 200 Rev 1.0, section 6.3).
@@ -71,8 +71,6 @@ Built so far: DL link states, NOP Flits, Explicit and Ack headers written when a
 sent, one thread per endpoint for all state changes (`ualink_dl_slot_engine`), the Tx and
 Rx replay buffers, Acks, Replay Requests and retransmission, and the ack timeout.
 
-**Not built yet:** a TL port that can refuse a flit (M5).
-
 A flit with a CRC error is dropped and reported as `UVM_INFO` only, because the replay
 repairs it. Illegal headers are still errors.
 
@@ -80,6 +78,7 @@ repairs it. Illegal headers are still errors.
 |---|---|
 | `rs_ind_export` | input for RS indications: no fault, local fault, remote fault, control flit received. May stay unconnected; then the DL assumes no fault |
 | `link_status_ap` | every change of the link state with its reason |
+| `tl_put_export` | `uvm_nonblocking_put_imp #(ualink_tl_transaction)`, an input for TL Flits that can refuse. Use it or `tl_tx_export`, not both |
 | `enable()` | enable by the higher layer. Done once at start-up when `cfg.auto_enable` is 1, and needed again after every link down |
 | `error_containment()` | takes the link down |
 | `cfg.replay_depth` | entries of the Tx replay buffer, 1 to 255, default 64. For full rate it needs the round trip in flit times plus one |
@@ -94,6 +93,11 @@ slot boundary is processed in the next slot, so the simulation order does not ma
 A payload is packed only after an entry of the Tx replay buffer was reserved. It gets its
 sequence number at its first transmission and stays in the buffer until an Ack covers it.
 While the buffer is full, NOP Flits are sent and further TL Flits wait in `tl_in_fifo`.
+
+`tl_put_export.try_put(t)` returns 0 while the DL has no place for a TL Flit: outside DL Up,
+during a replay, while the Tx replay buffer is full, and while four TL Flits wait in front of
+the packer. The TL then keeps the flit and tries again, so it is stalled as 6.6.1 asks.
+`tl_tx_export` cannot refuse: there the flits wait in `tl_in_fifo`.
 
 At link down the DL drops every TL Flit that it accepted, resets all sequence numbers and
 reports how many were not acknowledged. TL Flits that wait for the first DL Up are kept. Call
@@ -135,6 +139,9 @@ reports how many were not acknowledged. TL Flits that wait for the first DL Up a
 | `ualink_dl_ack_timeout_default_test` | the default of 1 ms (the slowest test) |
 | `ualink_dl_reset_in_replay_test` | link down, fault and `reinit()` during a recovery |
 | `ualink_dl_random_errors_test` | up to 10% CRC errors in both directions with random traffic |
+| `ualink_dl_tl_refuse_test` | `tl_put_export` takes nothing before DL Up, with a full buffer, during a replay and after link down |
+| `ualink_dl_tl_refuse_traffic_test` | full rate through `tl_put_export`, then CRC errors: nothing is lost or taken without a place |
+| `ualink_dl_tl_queue_test` | `tl_tx_export` during a long replay: 800 TL Flits wait and none is lost |
 
 These tests use a codeword link model (`ualink_dl_tb_cw_link`): one DL Flit or one control
 flit per flit time, with delay, FEC interleave groups, and errors in one codeword or a
@@ -145,14 +152,18 @@ the ports; it uses no register, function or header type of the DL. The link mode
 
 ## Verification status
 
-- Release 2, M1 to M4 (Verilator 5.054, seeds 1 to 20, the 1 ms test with 4 seeds): 12
-  Release 1 tests and 34 Release 2 tests pass.
-- Faults put into scratch copies: 29 of 30 found for M1 and M2, 33 of 36 for M3 and M4.
+- Release 2, M1 to M5 (Verilator 5.054, seeds 1 to 20, the 1 ms test with 4 seeds): 12
+  Release 1 tests and 37 Release 2 tests pass.
+- Faults put into scratch copies: 29 of 30 found for M1 and M2, 33 of 36 for M3 and M4,
+  12 of 12 for the TL port and the checker.
   The other four change nothing that can be seen on the link: the range checks for Acks and
   requests (the check against the buffer is stricter), clearing Rx_bad_crc_count at the
   limit (the recovery clears it anyway), and packing one payload during a replay.
-- The DL team reported on 29 December 2026 that all tests of M1 pass. M2 to M4 have not
-  run on VCS yet, and the TL + DL integration bench was not simulated with Release 2.
+- The DL team reported on 29 December 2026 that all tests of M1 pass. M2 to M5 have not
+  run on VCS yet.
+- The TL + DL integration bench passes with Release 2 on Verilator, also with CRC errors
+  (`tests/tb_ualink_tl_dl_back_to_back_sys/README.md`).
+- The functional coverage of Release 2 was not reviewed yet. It needs a VCS report.
 - Release 1: the first eight tests pass on VCS with seeds 1 to 20, as reported by the DL team on
   24 December 2026. The four receive tests at the end of the table and `COV=1` have
   not run on VCS yet.
