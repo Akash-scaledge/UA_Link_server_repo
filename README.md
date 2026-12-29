@@ -63,6 +63,8 @@ UALINK/
 │   ├── ualink_tl_tx_flit_transactor/      TL packets -> 64-byte TL flits
 │   ├── ualink_tl_rx_flit_transactor/      64-byte TL flits -> TL packets
 │   └── ualink_tl_adapter/                 UPLI transactions <-> TL packets
+├── Data_Link_Layer/                       DL endpoint ualink_dl_env, see its README.md <!-- [dl] -->
+├── tests/tb_ualink_dl_back_to_back_sys/   test bench of the DL alone; its env/ has the PL link model
 └── tests/tb_ualink_upli_back_to_back_sys/
     ├── top/ualink_upli_top.sv             clock, reset, interface, run_test()
     ├── hdl/ualink_upli_hdl_wrapper.sv     wires originator[i] <-> completer[i]
@@ -81,7 +83,8 @@ The Makefile compiles only `top/ualink_upli_top.sv`; every other file is found t
 
 The testbench models **two accelerators, A and B**, each with its own UPLI interface,
 application-side UPLI agents and TL-side UPLI agents. TL-A and TL-B exchange **64-byte TL FLITs**
-over two links (see [TL FLIT path](#tl-flit-path-)). <!-- [tl-flit] -->
+over two links (see [TL FLIT path](#tl-flit-path-)), through a DL endpoint below each TL
+(see [DL path](#dl-path-)). <!-- [tl-flit] --> <!-- [dl] -->
 
 ```
  ualink_upli_top
@@ -96,6 +99,8 @@ over two links (see [TL FLIT path](#tl-flit-path-)). <!-- [tl-flit] -->
      ├── tl_env_b    TL-B:          tl_rx_agent (completer, B0), tl_tx_agent (originator, B1)
      ├── upli_env_b  B application: upli_orignator_agent_0 (B0), upli_completer_agent_0 (B1)
      ├── tl_link_a2b, tl_link_b2a   FLITs between TL-A and TL-B
+     ├── dl_a, dl_b                 DL endpoints below TL-A and TL-B
+     ├── pl_a2b, pl_b2a             links between dl_a and dl_b, in place of the PL
      └── a2b_req_fifo, b2a_rsp_fifo, b2a_req_fifo, a2b_rsp_fifo  (received by a TL, to be driven on UPLI)
 ```
 
@@ -140,7 +145,7 @@ link -> RX transactor -> codecs -> packet -> rx_adapter -> UPLI item -> driver
 | `ualink_tl_rx_flit_transactor` | works out what each half-flit is, rebuilds packets, reports illegal FLITs (`TL_RX`) |
 | `ualink_tl_credit_mgr` | TL flow control (`TL_FC`) |
 | `ualink_tl_core` | TX + RX + flow control of one TL |
-| `ualink_tl_link` | one FLIT per clock, in order; writes `tl_A2B.log` / `tl_B2A.log` |
+| `ualink_tl_link` | gives the FLITs to the DL, compares what comes back, delivers one FLIT per clock, in order; writes `tl_A2B.log` / `tl_B2A.log` |
 | `ualink_tl_tx_adapter`, `ualink_tl_rx_adapter` | UPLI items to packets and back (`TL_ADAPTER`) |
 
 **Supported:** uncompressed Read, Write, WriteFull, UPLI Write Message, AtomicR, AtomicNR and their
@@ -171,8 +176,33 @@ Settings are in `m_env.tl_env.tl_cfg` and `m_env.tl_env_b.tl_cfg` (`ualink_tl_co
 | `hold_return[class]`, `drop_returns` | 0 | keep or lose credits, for tests |
 | `upli_credit_kind` | `TL_UPLI_POOL` | UPLI credit the TL asks for when it drives UPLI: Pool, VC or alternating. FLITs do not carry it |
 
-`+TL_PASSTHROUGH=1` goes back to handing whole UPLI items from TL to TL, without FLITs, to find out
-whether a failure comes from the TL.
+`+TL_PASSTHROUGH=1` goes back to handing whole UPLI items from TL to TL, without FLITs and so without
+the DL, to find out whether a failure comes from the TL or the DL.
+
+### DL path <!-- [dl] -->
+
+```
+TL-A -> tl_link_a2b -> dl_a -> pl_a2b -> dl_b -> tl_link_a2b -> TL-B
+TL-B -> tl_link_b2a -> dl_b -> pl_b2a -> dl_a -> tl_link_b2a -> TL-A
+```
+
+`ualink_upli_basic_env` creates and connects the DL itself, so every test goes through it. Both ends
+run with link level replay (`dl_cfg.llr_enable = 1`, DL Release 2). A UPLI reset also restarts the DL.
+
+- `tl_link_*` compares every FLIT that leaves the DL with the FLIT the TL sent (`TL_DL` error).
+- `m_env` keeps the run phase open until the last FLITs have arrived (20 us at most), then checks that
+  none is missing.
+- Each run reports `FLITs through the DL: ...` and `DL replay: ... corrupted, ... replays`.
+
+| Plusarg | Meaning |
+|---|---|
+| `+DL_CORRUPT_FLIT=<n>` | a CRC error in payload DL Flit n of A → B; the replay must repair it |
+| `+DL_CORRUPT_RATE=<n>` | CRC errors in n of 1000 DL Flits, both directions |
+| `+DL_DELAY=<n>` | n more flit times on the link, default 2 |
+
+Limits: the TL cannot be stalled during a replay (spec 6.6.1), so FLITs wait in a queue of the DL. The
+PL is a link model (`ualink_dl_tb_cw_link`). `upli_parity_test` allows 600 ns for each check and a
+recovery can take longer, so do not run it with `+DL_CORRUPT_RATE`.
 
 A UPLI driver needs a new item at a clocking event. An item that reaches an idle driver at
 another time loses its first beat, so after a `#delay` a test must wait for `upli_orignator_mon_cb`.
@@ -270,15 +300,17 @@ or `cd` into that `sim` folder and use plain `make <target>`.
 | `make fsdb` | recompiles with `DUMP_FSDB` and runs → `upli.fsdb` (Verdi) |
 | `make vpd` | recompiles with `DUMP_VPD` and runs → `upli.vpd` (DVE) |
 | `make vcd` | recompiles with `DUMP_VCD` and runs → `upli.vcd` |
-| `make regress` | runs every test in `REGRESS_TESTS` (see Known limitations) |
+| `make regress` | compiles, runs every test once with `SEED`, prints `PASSED` / `FAILED` for each <!-- [dl] --> |
+| `make regress_dl_err` | the same with CRC errors on the link: 5% of all DL Flits, then one DL Flit |
 | `make help` | lists targets and variables |
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `UVM_TEST` | `ualink_upli_base_test` | test class to run |
 | `VERBOSITY` | `UVM_LOW` | `UVM_LOW` / `UVM_MEDIUM` / `UVM_HIGH` |
-| `TIMEOUT` | `20000` | `+UVM_TIMEOUT`, in ns |
+| `TIMEOUT` | `1000000` | `+UVM_TIMEOUT`, in ns |
 | `ITERATIONS` | `1` | number of runs, each with a random seed |
+| `SEED` | `1` | seed of the `regress` targets |
 | `SIM_ARGS` | unset | extra plusargs for `simv`, e.g. `SIM_ARGS=+NUM_PAIRS=4` |
 
 Examples:
@@ -542,7 +574,7 @@ B1 (`rd_rsp_tag` / `wr_rsp_tag`), then A0 (`rd_rsp_tag` / `wr_rsp_tag`).
 | `upli_parity_drop_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | One control parity error on link A0 puts the receiving agent in Drop Mode: nothing of the next Write and Read gets through (`+PARITY_SIG=<n>` picks the signal, default 2 = `ReqParity`) <!-- [parity] --> |
 | `upli_spec_rules_test` | `upli_one_req_seq` | Reads at chosen addresses and lengths with the number of RdRsp beats worked out by hand from spec 2.8; AtomicR/AtomicNR; a Write Message of every type (spec table 2-7) with 1..4 beats, each followed by a Read; on links A0 and B1 all AuthTags are 0 and every data beat is there <!-- [spec-fix] --> |
 | `upli_vc_credit_test` | `upli_sb_rand_seq` with random VC and credit kind | Random traffic on Pool and VC credits, half of the Reads at any DW address. B's responses have VC credits only; A's link has so few of both kinds that a RdRsp has to mix them. Every beat has a credit of the kind it names, and that credit comes back (`+NUM_TXNS=<n>`, default 64) <!-- [spec-fix] --> |
-| `upli_b2a_test` | `upli_sb_rand_seq` on B's originator | Only B sends: random Writes/Reads B → A → B over links B0 and A1, answered from A's memory. Data checked by scoreboard `sb_b2a`, credits on both links by `upli_credit_init_checker`; nothing goes from A to B and B's memory stays empty (`+NUM_TXNS=<n>`, default 64, 16..2000; above 1000 also set `TIMEOUT=100000`). `+SB_CORRUPT=1` changes one byte of A's memory: that run must FAIL with `UPLI_SB` errors <!-- [b2a] --> |
+| `upli_b2a_test` | `upli_sb_rand_seq` on B's originator | Only B sends: random Writes/Reads B → A → B over links B0 and A1, answered from A's memory. Data checked by scoreboard `sb_b2a`, credits on both links by `upli_credit_init_checker`; nothing goes from A to B and B's memory stays empty (`+NUM_TXNS=<n>`, default 64, 16..2000). `+SB_CORRUPT=1` changes one byte of A's memory: that run must FAIL with `UPLI_SB` errors <!-- [b2a] --> |
 | `upli_bidir_test` | `upli_sb_rand_seq` on A's and B's originator | A and B send at the same time, with the same tags and addresses in both directions, so a transaction that goes the wrong way gives wrong data. Both scoreboards and all four links are checked, and that the two directions overlapped in time (plusargs as `upli_b2a_test`) <!-- [b2a] --> |
 | `ualink_tl_flit_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | 64-byte Write and Read at 0x1000, A → B and B → A: number and every bit of the FLITs <!-- [tl-flit] --> |
 | `ualink_tl_bidir_rand_test` | `upli_sb_rand_seq` on both sides | random traffic in both directions at once with few TL credits; all credits back at the end (`+NUM_TXNS=<n>`, default 200). `+TL_CORRUPT_FLIT=<n> +TL_CORRUPT_BIT=<b>`, `+TL_DROP_FLIT=<n>` and `+TL_DROP_CREDIT=1` must make it FAIL (inverting a data byte whose byte enable is 0 does no harm) |
@@ -738,7 +770,8 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Transaction log | Done — always written: `sim/upli_A2B.log`, `sim/upli_B2A.log` (see section 4) |
 | TL TX flits → TL RX decode between A and B | Done (`ualink_tl_flit_test`, `ualink_tl_bidir_rand_test`) — uncompressed fields <!-- [tl-flit] --> |
 | TL flow control | Done (`ualink_tl_flow_control_test`) — Pool and VC credits; no Shared Data Buffer mode |
-| Compressed fields, vendor defined commands, several fields per control half on TX, authentication, DL and PL | Not yet |
+| Compressed fields, vendor defined commands, several fields per control half on TX, authentication, PL | Not yet |
+| DL below each TL, with link level replay | Done — in every test, `make regress_dl_err` for CRC errors <!-- [dl] --> |
 | Parity generation and checking | Done (`upli_parity_test`, `upli_parity_drop_test`) — all 20 signals, data poisoning, Drop Mode per agent; no Isolation Mode <!-- [parity] --> |
 | Multi-port (X2_2 / X1_4) | Not yet — config arrays are sized by width, not port count |
 
@@ -747,7 +780,7 @@ Other known issues:
 - Credits are returned as soon as a beat is received (no back-pressure model yet). <!-- [credit-ret] -->
 - `ualink_upli_env` connects every originator agent to interface 0 and every completer agent to
   interface 1, so more than one agent of each type is not supported yet.
-- `make regress` lists a test that does not exist and builds wrong log names; use `make run`.
+- The DL has a queue in front of it, because the TL cannot be stalled during a replay. <!-- [dl] -->
 
 ## 9. Reference
 

@@ -4,18 +4,24 @@
 
 `include "ualink_upli_pkg.sv"
 `include "ualink_tl_pkg.sv" 
+`include "ualink_dl_pkg.sv"         // [dl] after ualink_tl_pkg
 
 package ualink_upli_env_pkg;
 
   import ualink_upli_pkg::*;
   import ualink_upli_enum_pkg::*;
   import ualink_tl_pkg::*;
+  import ualink_dl_pkg::*;
 
   `include "uvm_macros.svh"
   import uvm_pkg::*;
 
   `include "ualink_upli_cust_config.sv"
   `include "ualink_p2p_fwd_seqs.sv"   // [p2p] before the env that uses them
+  `uvm_analysis_imp_decl(_dl_a2b)     // [dl] inputs of the env for FLITs from the DL
+  `uvm_analysis_imp_decl(_dl_b2a)
+  `include "ualink_dl_tb_link.sv"     // [dl] links in place of the PL, from tb_ualink_dl_back_to_back_sys/env
+  `include "ualink_dl_tb_cw_link.sv"
   `include "ualink_upli_basic_env.sv"
 
   `include "ualink_upli_base_test.sv"

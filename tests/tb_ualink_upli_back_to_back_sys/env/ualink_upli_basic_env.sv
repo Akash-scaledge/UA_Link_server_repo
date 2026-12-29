@@ -24,10 +24,25 @@ class ualink_upli_basic_env extends uvm_env;
   uvm_tlm_analysis_fifo #(ualink_upli_completer_transaction) b2a_req_fifo;  // to TL-A originator: B's requests
   uvm_tlm_analysis_fifo #(ualink_upli_orignator_transaction) a2b_rsp_fifo;  // to TL-B completer:  A's responses
 
-  // FLIT mode (default): the TLs exchange 64-byte FLITs over these two links.
+  // FLIT mode (default): the TLs exchange 64-byte FLITs over these two links. The links
+  // send them through the DL:
+  //   TL-A -> tl_link_a2b -> dl_a -> pl_a2b -> dl_b -> tl_link_a2b -> TL-B
+  //   TL-B -> tl_link_b2a -> dl_b -> pl_b2a -> dl_a -> tl_link_b2a -> TL-A
   // +TL_PASSTHROUGH=1: the TLs hand over whole UPLI transactions, no FLITs.
   ualink_tl_link tl_link_a2b, tl_link_b2a;
   bit            tl_passthrough = 0;
+
+  // [dl] one DL endpoint below each TL, with link level replay (DL Release 2). Every test
+  // goes through it; only +TL_PASSTHROUGH=1 has no FLITs and so no DL. Test controls:
+  //   +DL_CORRUPT_FLIT=<n>  a CRC error in payload DL Flit n of A -> B
+  //   +DL_CORRUPT_RATE=<n>  CRC errors in n of 1000 DL Flits, both directions
+  //   +DL_DELAY=<n>         n more flit times on the link, default 2
+  ualink_dl_config     dl_cfg;
+  ualink_dl_env        dl_a,   dl_b;
+  ualink_dl_tb_cw_link pl_a2b, pl_b2a;   // stand in for the PL
+  uvm_analysis_imp_dl_a2b #(ualink_dl_tl_flit, ualink_upli_basic_env) dl_a2b_imp;  // from dl_b
+  uvm_analysis_imp_dl_b2a #(ualink_dl_tl_flit, ualink_upli_basic_env) dl_b2a_imp;  // from dl_a
+  protected bit        m_drain_done;
 
   // [upli-trace] transaction log: one logger per link, each fed by the
   //              originator-side monitor, which sees all 8 channels of the link
@@ -52,6 +67,18 @@ class ualink_upli_basic_env extends uvm_env;
   extern function new(string name = "ualink_upli_basic_env", uvm_component parent);
 
   extern virtual function void build_phase(uvm_phase phase);
+
+  // [dl]
+  extern virtual function void build_dl();
+  extern virtual function void connect_dl();
+  extern virtual function void write_dl_a2b(ualink_dl_tl_flit f);
+  extern virtual function void write_dl_b2a(ualink_dl_tl_flit f);
+  extern virtual task          restart_dl_on_reset();
+  extern virtual function void phase_ready_to_end(uvm_phase phase);
+  extern protected virtual task          drain_dl(uvm_phase phase);
+  extern protected virtual function bit  is_dl_quiet();
+  extern protected virtual function void check_dl_delivered(ualink_tl_link link, ualink_dl_env snd, ualink_dl_env rcv);
+  extern virtual function void report_phase(uvm_phase phase);
 
 endclass: ualink_upli_basic_env
 
@@ -116,9 +143,37 @@ function void ualink_upli_basic_env::build_phase(uvm_phase phase);
     tl_link_b2a = ualink_tl_link::type_id::create("tl_link_b2a", this);
     tl_link_b2a.vif       = tl_cfg_b.upli_vif;
     tl_link_b2a.file_name = "tl_B2A.log";
+    build_dl();
   end
 
 endfunction: build_phase
+
+// [dl] DL endpoints and the links between them
+function void ualink_upli_basic_env::build_dl();
+  int unsigned rate = 0, delay = 2;
+
+  tl_link_a2b.use_dl = 1;
+  tl_link_b2a.use_dl = 1;
+  dl_a2b_imp = new("dl_a2b_imp", this);
+  dl_b2a_imp = new("dl_b2a_imp", this);
+
+  dl_cfg            = ualink_dl_config::type_id::create("dl_cfg");
+  dl_cfg.llr_enable = 1;
+  dl_a     = ualink_dl_env::type_id::create("dl_a", this);
+  dl_b     = ualink_dl_env::type_id::create("dl_b", this);
+  dl_a.cfg = dl_cfg;
+  dl_b.cfg = dl_cfg;
+
+  pl_a2b = ualink_dl_tb_cw_link::type_id::create("pl_a2b", this);
+  pl_b2a = ualink_dl_tb_cw_link::type_id::create("pl_b2a", this);
+  void'($value$plusargs("DL_CORRUPT_FLIT=%d", pl_a2b.corrupt_nth));
+  void'($value$plusargs("DL_CORRUPT_RATE=%d", rate));
+  void'($value$plusargs("DL_DELAY=%d", delay));
+  pl_a2b.corrupt_rate = rate;
+  pl_b2a.corrupt_rate = rate;
+  pl_a2b.delay_slots  = delay;
+  pl_b2a.delay_slots  = delay;
+endfunction: build_dl
 
 // [p2p] TL-A <-> TL-B connections
 function void ualink_upli_basic_env::connect_phase(uvm_phase phase);
@@ -147,6 +202,7 @@ function void ualink_upli_basic_env::connect_phase(uvm_phase phase);
     tl_env_b.rx_adapter.rsp_ap.connect(a2b_rsp_fifo.analysis_export);
     tl_env.rx_adapter.req_ap.connect(b2a_req_fifo.analysis_export);
     tl_env.rx_adapter.rsp_ap.connect(b2a_rsp_fifo.analysis_export);
+    connect_dl();
   end
   // [upli-trace] each link observed once, from its originator-side monitor
   if (upli_env.upli_orignator_agent.size() > 0)
@@ -172,6 +228,31 @@ function void ualink_upli_basic_env::connect_phase(uvm_phase phase);
   if (upli_cfg.comp_cfg.size() > 0) sb_b2a.tgt_cfg = upli_cfg.comp_cfg[0];
 endfunction: connect_phase
 
+// [dl] TL links <-> DL endpoints <-> links in place of the PL
+function void ualink_upli_basic_env::connect_dl();
+  // A to B
+  tl_link_a2b.to_dl_ap.connect(dl_a.tl_tx_export);
+  dl_a.dl_tx_ap.connect(pl_a2b.analysis_export);
+  pl_a2b.out_ap.connect(dl_b.dl_rx_export);
+  dl_b.tl_rx_ap.connect(dl_a2b_imp);
+  // B to A
+  tl_link_b2a.to_dl_ap.connect(dl_b.tl_tx_export);
+  dl_b.dl_tx_ap.connect(pl_b2a.analysis_export);
+  pl_b2a.out_ap.connect(dl_a.dl_rx_export);
+  dl_a.tl_rx_ap.connect(dl_b2a_imp);
+  pl_a2b.rs_ap.connect(dl_b.rs_ind_export);
+  pl_b2a.rs_ap.connect(dl_a.rs_ind_export);
+endfunction: connect_dl
+
+// [dl] FLITs that come out of the DL. The link gives them to the TL, one per clock.
+function void ualink_upli_basic_env::write_dl_a2b(ualink_dl_tl_flit f);
+  tl_link_a2b.from_dl(f.data, f.msg, f.err);
+endfunction: write_dl_a2b
+
+function void ualink_upli_basic_env::write_dl_b2a(ualink_dl_tl_flit f);
+  tl_link_b2a.from_dl(f.data, f.msg, f.err);
+endfunction: write_dl_b2a
+
 // [p2p] forwarding sequences run for the whole simulation (no objection)
 task ualink_upli_basic_env::run_phase(uvm_phase phase);
   ualink_p2p_fwd_req_seq req_a2b, req_b2a;
@@ -186,7 +267,48 @@ task ualink_upli_basic_env::run_phase(uvm_phase phase);
     req_b2a.start(tl_env.tl_tx_agent.orig_sequencer);     // B's requests  -> out of TL-A
     rsp_a2b.start(tl_env_b.tl_rx_agent.comp_sequencer);   // A's responses -> out of TL-B
   join_none
+  if (!tl_passthrough) restart_dl_on_reset();
 endtask: run_phase
+
+// [dl] A UPLI reset also restarts the TLs and the links, so both DL ends restart with
+// them. A and B have the same reset in ualink_upli_top.
+task ualink_upli_basic_env::restart_dl_on_reset();
+  wait (tl_cfg.upli_vif.upli_resetn === 1'b1);
+  forever begin
+    @(negedge tl_cfg.upli_vif.upli_resetn);
+    dl_a.reinit();
+    dl_b.reinit();
+    pl_a2b.restart();
+    pl_b2a.restart();
+  end
+endtask: restart_dl_on_reset
+
+// [dl] A UPLI test ends with its last response. The last FLITs, usually credits,
+// may still be on the way or wait for a replay or an Ack then. This keeps the run phase
+// open until everything has arrived, for 20 us at most; check_phase reports the rest.
+function void ualink_upli_basic_env::phase_ready_to_end(uvm_phase phase);
+  super.phase_ready_to_end(phase);
+  if (phase.get_name() != "run" || tl_passthrough || m_drain_done || is_dl_quiet()) return;
+  phase.raise_objection(this, "DL traffic");
+  fork
+    drain_dl(phase);
+  join_none
+endfunction: phase_ready_to_end
+
+task ualink_upli_basic_env::drain_dl(uvm_phase phase);
+  int unsigned quiet = 0;
+  for (int i = 0; i < 2000 && quiet < 5; i++) begin
+    #10ns;
+    quiet = is_dl_quiet() ? quiet + 1 : 0;
+  end
+  if (quiet < 5) m_drain_done = 1;
+  phase.drop_objection(this, "DL traffic");
+endtask: drain_dl
+
+function bit ualink_upli_basic_env::is_dl_quiet();
+  return dl_a.is_idle() && dl_b.is_idle() && pl_a2b.n_payload() == 0 && pl_b2a.n_payload() == 0 &&
+         tl_link_a2b.is_empty() && tl_link_b2a.is_empty();
+endfunction: is_dl_quiet
 
 // no packet may be half received and all TL credits must be accounted for
 function void ualink_upli_basic_env::check_phase(uvm_phase phase);
@@ -194,6 +316,25 @@ function void ualink_upli_basic_env::check_phase(uvm_phase phase);
   if (tl_passthrough) return;
   tl_link_a2b.check_direction(tl_env.tl_core,   tl_env_b.tl_core, tl_link_b2a);
   tl_link_b2a.check_direction(tl_env_b.tl_core, tl_env.tl_core,   tl_link_a2b);
+  check_dl_delivered(tl_link_a2b, dl_a, dl_b);
+  check_dl_delivered(tl_link_b2a, dl_b, dl_a);
 endfunction: check_phase
+
+// [dl] with both DL ends idle no FLIT may be missing
+function void ualink_upli_basic_env::check_dl_delivered(ualink_tl_link link, ualink_dl_env snd, ualink_dl_env rcv);
+  if (snd.is_idle() && rcv.is_idle() && link.num_in_dl() != 0)
+    `uvm_error("TL_DL", $sformatf("%0d FLIT(s) of %s were not delivered by the DL", link.num_in_dl(), link.get_name()))
+endfunction: check_dl_delivered
+
+function void ualink_upli_basic_env::report_phase(uvm_phase phase);
+  super.report_phase(phase);
+  if (tl_passthrough) return;
+  // "make regress" looks for these lines
+  `uvm_info("TL_DL", $sformatf("FLITs through the DL: %0d (%0d A to B, %0d B to A)",
+                               tl_link_a2b.n_through_dl + tl_link_b2a.n_through_dl,
+                               tl_link_a2b.n_through_dl, tl_link_b2a.n_through_dl), UVM_LOW)
+  `uvm_info("TL_DL", $sformatf("DL replay: %0d DL Flits corrupted, %0d replays", pl_a2b.n_corrupted + pl_b2a.n_corrupted,
+                               dl_a.tx_agent.tx_ctrl.n_replays + dl_b.tx_agent.tx_ctrl.n_replays), UVM_LOW)
+endfunction: report_phase
 
 `endif // UALINK_upli_basic_env_SV

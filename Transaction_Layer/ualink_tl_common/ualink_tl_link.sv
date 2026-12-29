@@ -2,7 +2,13 @@
 `define UALINK_TL_LINK_SV
 
 // ----------------------------------------------------------------------------
-// ualink_tl_link : one direction between two TLs, in place of DL and PL
+// ualink_tl_link : one direction between two TLs
+//   use_dl = 1: the FLITs go through the DL. They leave on to_dl_ap and come back through
+//   from_dl(), where each one is compared with the FLIT that was sent.
+//   use_dl = 0: the link connects the TLs directly, for tests of the TL alone.
+//
+//     sending TL -> flit_export -> to_dl_ap -> DL ... DL -> from_dl() -> flit_ap -> receiving TL
+//
 //   Keeps the order, delivers one FLIT per clock, and logs every FLIT to
 //   file_name ("" = no log). For negative tests it can invert one bit of a FLIT or
 //   lose it: set corrupt_flit / drop_flit to the number of the FLIT (1 = first).
@@ -13,6 +19,9 @@ class ualink_tl_link extends uvm_component;
 
   uvm_analysis_imp  #(ualink_tl_transaction, ualink_tl_link) flit_export;
   uvm_analysis_port #(ualink_tl_transaction) flit_ap;
+  uvm_analysis_port #(ualink_tl_transaction) to_dl_ap;     // use_dl = 1: to the sending DL
+
+  bit use_dl = 0;
 
   virtual ualink_upli_interface vif;
   string file_name = "";
@@ -22,14 +31,17 @@ class ualink_tl_link extends uvm_component;
   int unsigned drop_flit    = 0;
 
   int unsigned n_in, n_out;
+  int unsigned n_through_dl;
 
   protected ualink_tl_transaction q[$];
+  protected ualink_tl_transaction m_in_dl[$];    // sent to the DL, not back yet
   protected int fd;
 
   function new(string name = "ualink_tl_link", uvm_component parent = null);
     super.new(name, parent);
     flit_export = new("flit_export", this);
     flit_ap     = new("flit_ap", this);
+    to_dl_ap    = new("to_dl_ap", this);
   endfunction
 
   virtual function void start_of_simulation_phase(uvm_phase phase);
@@ -45,17 +57,47 @@ class ualink_tl_link extends uvm_component;
     $fdisplay(fd, "%12s %6s  %2s %-71s  %2s %-71s", "Time(ns)", "FLIT", "M1", "Upper half", "M0", "Lower half");
   endfunction
 
+  // from the sending TL
   virtual function void write(ualink_tl_transaction t);
-    q.push_back(t);
     n_in++;
+    if (use_dl) begin
+      m_in_dl.push_back(t);
+      to_dl_ap.write(t);
+    end
+    else q.push_back(t);
+  endfunction
+
+  // from the receiving DL
+  virtual function void from_dl(bit [511:0] data, bit [1:0] msg, bit err);
+    ualink_tl_transaction t, sent;
+    if (m_in_dl.size() == 0) begin
+      `uvm_error("TL_DL", $sformatf("the DL delivered a FLIT that no TL sent: msg=%02b 0x%0128h", msg, data))
+      return;
+    end
+    if (err) `uvm_error("TL_DL", "the DL marked a FLIT as bad; the TL has no field for that")
+    sent = m_in_dl.pop_front();
+    n_through_dl++;
+    if (data !== sent.data_64B[0] || msg != sent.msg_ind)
+      `uvm_error("TL_DL", $sformatf("FLIT %0d changed in the DL: sent msg=%02b 0x%0128h, received msg=%02b 0x%0128h",
+                                    n_through_dl, sent.msg_ind, sent.data_64B[0], msg, data))
+    t = ualink_tl_transaction::type_id::create("flit");
+    t.data_64B    = new[1];
+    t.data_64B[0] = data;
+    t.msg_ind     = msg;
+    q.push_back(t);
+  endfunction
+
+  virtual function int unsigned num_in_dl();
+    return m_in_dl.size();
   endfunction
 
   virtual function bit is_empty();
-    return q.size() == 0;
+    return q.size() == 0 && m_in_dl.size() == 0;
   endfunction
 
   virtual function void reset();
     q.delete();
+    m_in_dl.delete();
   endfunction
 
   protected function string half_s(logic [255:0] h);
