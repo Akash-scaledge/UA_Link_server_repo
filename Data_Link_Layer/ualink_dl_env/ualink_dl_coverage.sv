@@ -63,8 +63,11 @@ class ualink_dl_coverage extends uvm_subscriber #(ualink_dl_flit);
 
   virtual function void write(ualink_dl_flit t);
     ualink_dl_flit_hdr_t hdr = t.get_hdr();
-    m_seq_no = hdr.seq_no;
-    cg_flit.sample();
+    if (!hdr.payload) return;                 // a NOP Flit has no segments (Release 2)
+    if (!t.is_command()) begin                // a Command Flit has only three bits of it
+      m_seq_no = hdr.seq_no;
+      cg_flit.sample();
+    end
     for (int seg = 0; seg < UALINK_DL_SEGMENTS; seg++) begin
       int used;
       m_seg      = seg;

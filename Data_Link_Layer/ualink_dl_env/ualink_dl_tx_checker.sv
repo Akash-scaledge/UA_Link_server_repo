@@ -32,6 +32,9 @@ class ualink_dl_tx_checker extends uvm_component;
   protected int unsigned      m_seq = 1;
   protected bit               m_failed;       // compare nothing more after a mismatch
 
+  bit                         llr_mode;       // Release 2 headers and NOP Flits, set by the environment
+  protected int unsigned      m_since_explicit;
+
   int unsigned n_checked;
 
   function new(string name = "ualink_dl_tx_checker", uvm_component parent = null);
@@ -91,6 +94,14 @@ class ualink_dl_tx_checker extends uvm_component;
     m_left.delete();
     m_seq    = 1;
     m_failed = 0;
+    m_since_explicit = 0;
+  endfunction
+
+  // Link down in Release 2 mode. TL Flits that waited for the first DL Up stay valid.
+  virtual function void end_session(bit was_up);
+    ualink_dl_tl_flit waiting[$] = m_tl_q;
+    reset();
+    if (!was_up) m_tl_q = waiting;
   endfunction
 
   virtual function bit is_idle();
@@ -108,16 +119,26 @@ class ualink_dl_tx_checker extends uvm_component;
     bit [31:0] crc;
     bit [23:0] fh;
     string     reason;
+    bit        is_nop;
 
     if (m_failed) return;
     n_checked++;
 
-    if (!expect_payload(t, payload, sh, reason)) begin
+    is_nop = llr_mode && !t.raw[626][4];
+    if (is_nop) begin                             // all payload sectors and segment headers are 0
+      foreach (payload[i]) payload[i] = 8'h00;
+      foreach (sh[i])      sh[i]      = 8'h00;
+    end
+    else if (!expect_payload(t, payload, sh, reason)) begin
       fail(reason, t);
       return;
     end
 
     fh = 24'h10_0000 + (m_seq << 8);              // payload flit, op 000
+    if (llr_mode && !expect_llr_header(t, is_nop, fh, reason)) begin
+      fail(reason, t);
+      return;
+    end
     foreach (expected[i]) begin
       if      (m_map[i] >= CODE_CRC) expected[i] = 8'h00;
       else if (m_map[i] >= CODE_FH)  expected[i] = fh[8*(m_map[i] - CODE_FH) +: 8];
@@ -133,7 +154,29 @@ class ualink_dl_tx_checker extends uvm_component;
         return;
       end
 
-    m_seq = (m_seq == 511) ? 1 : m_seq + 1;
+    if (!is_nop) m_seq = (m_seq == 511) ? 1 : m_seq + 1;
+  endfunction
+
+  // Release 2 headers (Tables 6-14 and 6-15). ackReqSeq depends on the receive side
+  // and is taken from the flit; everything else is worked out here.
+  protected function bit expect_llr_header(ualink_dl_flit t, bit is_nop, output bit [23:0] fh, output string reason);
+    int unsigned seq = m_seq;
+    bit [8:0]    ack = {t.raw[626][3:0], t.raw[625][7:3]};
+    reason = "";
+    if (is_nop) seq = (m_seq == 1) ? 511 : m_seq - 1;      // the last payload flit
+    if (m_since_explicit == 6) begin                       // every seventh flit
+      fh = {3'b000, !is_nop, 3'b000, seq[8:0], 8'h00};
+      m_since_explicit = 0;
+    end
+    else begin
+      fh = {3'b010, !is_nop, ack, seq[2:0], 8'h00};
+      m_since_explicit++;
+      if (ack == 0) begin
+        reason = "Ack with the reserved sequence number 0";
+        return 0;
+      end
+    end
+    return 1;
   endfunction
 
   // Works out the 157 payload sectors and the segment headers.

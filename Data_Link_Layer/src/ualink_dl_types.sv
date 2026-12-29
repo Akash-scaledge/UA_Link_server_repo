@@ -39,7 +39,57 @@ typedef struct packed {
   bit [7:0] reserved_lo;   // [7:0]
 } ualink_dl_flit_hdr_t;
 
+// Flit header of a Command Flit: Ack or Replay Request (Table 6-15)
+typedef struct packed {
+  bit [2:0] op;            // [23:21]
+  bit       payload;       // [20]
+  bit [8:0] ack_req_seq;   // [19:11]
+  bit [2:0] seq_lo;        // [10:8]
+  bit [7:0] reserved_lo;   // [7:0]
+} ualink_dl_cmd_hdr_t;
+
 localparam bit [2:0] UALINK_DL_OP_ORIGINAL = 3'b000;
+localparam bit [2:0] UALINK_DL_OP_REPLAY   = 3'b001;
+localparam bit [2:0] UALINK_DL_OP_ACK      = 3'b010;
+localparam bit [2:0] UALINK_DL_OP_REQUEST  = 3'b011;
+
+// Link level replay (section 6.6). 0x1FF is the default of every sequence register.
+localparam bit [8:0] UALINK_DL_SEQ_DEFAULT       = 9'h1FF;
+localparam int       UALINK_DL_EXPLICIT_INTERVAL = 7;      // 6.6.5.6, 6.6.6.7
+
+// DL link states (section 6.7.1)
+localparam int UALINK_DL_UP_NOPS_SENT     = 10;   // DL NOP to DL Up
+localparam int UALINK_DL_UP_FLITS_RCVD    = 2;    // DL NOP to DL Up, consecutive
+localparam int UALINK_DL_DOWN_CTRL_FLITS  = 4;    // DL Up to DL Idle, consecutive
+
+// One DL Flit is one RS codeword, 5120 bits: ten ticks of 512 bits
+localparam int UALINK_DL_TICKS_PER_FLIT = 10;
+
+typedef enum bit [1:0] {
+  UALINK_DL_FAULT,         // state after reset
+  UALINK_DL_IDLE,
+  UALINK_DL_NOP,
+  UALINK_DL_UP
+} ualink_dl_state_e;
+
+typedef enum {
+  UALINK_DL_WHY_RESET,
+  UALINK_DL_WHY_NO_FAULT,
+  UALINK_DL_WHY_ENABLED,
+  UALINK_DL_WHY_FLITS,          // ten NOP Flits sent, two DL Flits received
+  UALINK_DL_WHY_LOCAL_FAULT,
+  UALINK_DL_WHY_REMOTE_FAULT,
+  UALINK_DL_WHY_CTRL_FLITS,     // four consecutive control flits
+  UALINK_DL_WHY_CONTAINMENT
+} ualink_dl_link_reason_e;
+
+// What the RS reports to the DL
+typedef enum {
+  UALINK_DL_RS_NO_FAULT,
+  UALINK_DL_RS_LOCAL_FAULT,
+  UALINK_DL_RS_REMOTE_FAULT,
+  UALINK_DL_RS_CTRL_FLIT        // a control flit was received in this codeword slot
+} ualink_dl_rs_ind_e;
 
 // Result of the receive checks for one DL Flit
 typedef enum {

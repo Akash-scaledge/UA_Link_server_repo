@@ -15,6 +15,9 @@ class ualink_dl_tb_scoreboard extends uvm_component;
 
   protected ualink_dl_tl_flit m_expected[$];
 
+  protected int unsigned m_marked;      // oldest expected flits that a link down may lose
+
+  int unsigned n_lost;                  // dropped by drop_marked()
   int unsigned n_matched;
   int unsigned n_mismatched;
 
@@ -36,6 +39,7 @@ class ualink_dl_tb_scoreboard extends uvm_component;
       return;
     end
     exp = m_expected.pop_front();
+    if (m_marked > 0) m_marked--;
     if (t.data != exp.data || t.msg != exp.msg || t.err != exp.err) begin
       n_mismatched++;
       `uvm_error("DL_SB", {"mismatch\n  received ", t.convert2string(), "\n  expected ", exp.convert2string()})
@@ -50,6 +54,19 @@ class ualink_dl_tb_scoreboard extends uvm_component;
   // Forget what was lost on purpose (error tests).
   virtual function void clear_expected();
     m_expected.delete();
+    m_marked = 0;
+  endfunction
+
+  // Link down in Release 2: the transmitter drops what it has accepted. Some of it can
+  // still arrive, so it is only marked here and dropped when the receiver is down too.
+  virtual function void mark_lost();
+    m_marked = m_expected.size();
+  endfunction
+
+  virtual function void drop_marked();
+    n_lost += m_marked;
+    repeat (m_marked) void'(m_expected.pop_front());
+    m_marked = 0;
   endfunction
 
   virtual function void check_phase(uvm_phase phase);

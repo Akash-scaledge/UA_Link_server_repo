@@ -1,8 +1,11 @@
-# UALink Data Link (DL) layer VIP, Release 1
+# UALink Data Link (DL) layer VIP, Release 1 and Release 2 (milestone M1)
 
 One reusable UVM endpoint, `ualink_dl_env`. It packs 64-byte TL Flits into
 640-byte DL Flits and unpacks them again (UALink 200 Rev 1.0, section 6.3).
 It is TLM only: no pins and no clock.
+
+`ualink_dl_config.llr_enable` selects the mode. 0 is the default: Release 1, unchanged.
+1 is Release 2, see [Release 2 mode](#release-2-mode-milestone-m1). Both ends of a link need the same value.
 
 ## Ports
 
@@ -32,6 +35,7 @@ cd tests/tb_ualink_dl_back_to_back_sys/sim
 make regress                              # compile and run all twelve tests
 make run UVM_TEST=ualink_dl_carry_test    # one test, after make comp
 make regress COV=1                        # also collect line coverage
+make regress_r2                           # compile and run the Release 2 tests
 make cov                                  # write the coverage report to cov_report
 ```
 
@@ -61,9 +65,54 @@ Every test ends with `TEST PASSED: <name>` or `TEST FAILED: <name>`.
 The error tests print the errors they provoke as `UVM_INFO` with the text
 `[expected error]`.
 
+## Release 2 mode, milestone M1
+
+Built so far: DL link states, NOP Flits, Explicit and Ack headers written when a flit is
+sent, and one thread per endpoint for all state changes (`ualink_dl_slot_engine`).
+
+**Not built yet:** received Acks and Replay Requests are not used (M2, M3). There is no
+replay buffer (M2), no ack timeout (M4) and no TL port that can refuse a flit (M5). After
+a CRC or sequence error the receiver delivers nothing more until the link goes down.
+
+| Addition to `ualink_dl_env` | Use |
+|---|---|
+| `rs_ind_export` | input for RS indications: no fault, local fault, remote fault, control flit received. May stay unconnected; then the DL assumes no fault |
+| `link_status_ap` | every change of the link state with its reason |
+| `enable()` | enable by the higher layer. Done once at start-up when `cfg.auto_enable` is 1, and needed again after every link down |
+| `error_containment()` | takes the link down |
+| `slot_info` | tells the transmitter which codewords the RS uses itself. A default without such codewords is built in |
+
+Each flit time has these steps: process what arrived earlier, update the link state, choose
+the source and the header, send, pack the next payload. A flit that arrives exactly on a
+slot boundary is processed in the next slot, so the simulation order does not matter.
+
+At link down the DL drops every TL Flit that it accepted, resets all sequence numbers and
+reports the number of TL Flits. TL Flits that wait for the first DL Up are kept. Call
+`enable()` again only when both ends are in DL Idle and no DL Flit is on the link.
+
+| Test (`make regress_r2`) | What it checks |
+|---|---|
+| `ualink_dl_header_golden_test` | exact bytes of NOP and payload flits with Explicit and Ack header |
+| `ualink_dl_explicit_interval_test` | every seventh flit is an Explicit Flit |
+| `ualink_dl_nop_idle_test` | one NOP Flit per flit time when idle, with the right number and Ack |
+| `ualink_dl_nop_mix_test` | random traffic with delay, blocked codewords and sequence wraparound |
+| `ualink_dl_link_up_test` | DL Up needs the enable, ten NOP Flits sent and two consecutive flits received |
+| `ualink_dl_link_down_test` | four control flits and error containment take the link down, three do not |
+| `ualink_dl_link_fault_test` | local and remote faults in DL Idle, DL NOP and DL Up |
+| `ualink_dl_link_restart_test` | 20 link downs at random times during traffic |
+
+These tests use a codeword link model (`ualink_dl_tb_cw_link`): one DL Flit or one control
+flit per flit time, with delay, FEC interleave groups, and errors in one codeword or a
+whole group. It creates RS indications only; it is no model of the PL.
+
 ## Verification status
 
-- The first eight tests pass on VCS with seeds 1 to 20, as reported by the DL team on
+- Release 2, M1 (Verilator 5.054 only, seeds 1 to 20): 12 Release 1 tests and 8 Release 2
+  tests pass. 15 faults were put into a scratch copy, and the Release 2 tests found each.
+  **Nothing of Release 2 has run on VCS yet**, and the TL + DL integration bench was not
+  simulated with this change, only checked with slang.
+
+- Release 1: the first eight tests pass on VCS with seeds 1 to 20, as reported by the DL team on
   24 December 2026. The four receive tests at the end of the table and `COV=1` have
   not run on VCS yet.
 - All twelve tests pass on Verilator 5.054 with UVM 2017-1.0 and seeds 1 to 20.
@@ -74,8 +123,8 @@ The error tests print the errors they provoke as `UVM_INFO` with the text
 
 ## Limits of Release 1
 
-- Payload flits only. NOP, Ack, Replay Request and the replay buffer are planned
-  for Release 2. The transmitter sends nothing when there is no TL Flit.
+- Payload flits only. NOP, Ack, Replay Request and the replay buffer belong to
+  Release 2. The transmitter sends nothing when there is no TL Flit.
 - After a CRC, header or sequence error the receiver reports it and delivers
   nothing until `ualink_dl_env.reinit()`. Call it for both ends together.
 - The receiver ignores NOP Flits and does not check their sequence number.

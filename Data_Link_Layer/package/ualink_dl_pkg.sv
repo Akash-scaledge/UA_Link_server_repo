@@ -2,7 +2,7 @@
 `define UALINK_DL_PKG_SV
 
 // ----------------------------------------------------------------------------
-// UALink Data Link layer VIP, Release 1.
+// UALink Data Link layer VIP: Release 1, and Release 2 up to milestone M1.
 // Compile after ualink_upli_pkg.sv and ualink_tl_pkg.sv.
 // Files are found through the +incdir+ paths of the Makefile.
 // ----------------------------------------------------------------------------
@@ -19,21 +19,28 @@ package ualink_dl_pkg;
   `include "ualink_dl_tl_flit.sv"
   `include "ualink_dl_flit.sv"
   `include "ualink_dl_worker.sv"
+  `include "ualink_dl_link_items.sv"
 
   // ualink_dl_env/
   `include "ualink_dl_coverage.sv"
+  `include "ualink_dl_llr_coverage.sv"
   `include "ualink_dl_tx_checker.sv"
+  `include "ualink_dl_link_state.sv"
 
   // ualink_dl_tx_agent/
   `include "ualink_dl_tl_adapter.sv"
   `include "ualink_dl_packer.sv"
+  `include "ualink_dl_tx_ctrl.sv"
   `include "ualink_dl_tx_agent.sv"
 
   // ualink_dl_rx_agent/
   `include "ualink_dl_rx_gate.sv"
   `include "ualink_dl_unpacker.sv"
+  `include "ualink_dl_rx_queue.sv"
+  `include "ualink_dl_rx_ctrl.sv"
   `include "ualink_dl_rx_agent.sv"
 
+  `include "ualink_dl_slot_engine.sv"
   `include "ualink_dl_env.sv"
 
 endpackage: ualink_dl_pkg

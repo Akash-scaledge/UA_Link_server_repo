@@ -4,6 +4,7 @@
 #   make comp                                      compile only
 #   make run UVM_TEST=ualink_dl_carry_test         run one test
 #   make regress                                   compile, run all tests, summary
+#   make regress_r2                                the same for the Release 2 tests
 #   make regress COV=1                             the same with line coverage
 #   make cov                                       coverage report, after a regress
 #   make help                                      all options
@@ -77,6 +78,17 @@ REGRESS_TESTS := \
  ualink_dl_hdr_error_test \
  ualink_dl_nop_test
 
+# Release 2 (cfg.llr_enable = 1), milestone M1
+R2_TESTS := \
+ ualink_dl_header_golden_test \
+ ualink_dl_explicit_interval_test \
+ ualink_dl_nop_idle_test \
+ ualink_dl_nop_mix_test \
+ ualink_dl_link_up_test \
+ ualink_dl_link_down_test \
+ ualink_dl_link_fault_test \
+ ualink_dl_link_restart_test
+
 ###############################################################################
 # Defines
 ###############################################################################
@@ -135,7 +147,7 @@ RUN_OPTS := \
 ###############################################################################
 # Targets
 ###############################################################################
-.PHONY: all check comp run regress cov clean help
+.PHONY: all check comp run regress regress_r2 cov clean help
 
 all: comp run
 
@@ -160,6 +172,9 @@ regress: comp
 	echo "Seed $(SEED): $$failed of $(words $(REGRESS_TESTS)) tests failed"; \
 	[ $$failed -eq 0 ]
 
+regress_r2:
+	@$(MAKE) --no-print-directory regress REGRESS_TESTS="$(strip $(R2_TESTS))"
+
 # All runs since the last "make clean" are in simv.vdb.
 cov:
 	urg -dir simv.vdb -format both -report cov_report
@@ -168,9 +183,10 @@ clean:
 	rm -rf simv simv.* cov_report csrc vc_hdrs.h ucli.key verdi_config_file ualink_dl_*.log vcs_compile.log
 
 help:
-	@echo "Targets:   comp  run  regress  cov  clean"
+	@echo "Targets:   comp  run  regress  regress_r2  cov  clean"
 	@echo "Variables: UVM_TEST=<test>  SEED=<n>  VERBOSITY=UVM_LOW|UVM_MEDIUM|UVM_HIGH"
 	@echo "           SIM_ARGS=\"<more simv arguments>\""
 	@echo "           TL_MSG_IND=1   the TL transaction has the field msg_ind"
 	@echo "           COV=1          collect line coverage of the class code (comp, run, regress)"
 	@echo "Tests:     $(REGRESS_TESTS)"
+	@echo "Release 2: $(R2_TESTS)"

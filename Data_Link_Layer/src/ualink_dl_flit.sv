@@ -77,16 +77,51 @@ class ualink_dl_flit extends uvm_sequence_item;
      raw[UALINK_DL_HDR_OFFSET]} = hdr;
   endfunction
 
+  // The same three bytes, read as the header of a Command Flit
+  function ualink_dl_cmd_hdr_t get_cmd_hdr();
+    return ualink_dl_cmd_hdr_t'(get_hdr());
+  endfunction
+
+  function void set_cmd_hdr(ualink_dl_cmd_hdr_t hdr);
+    set_hdr(ualink_dl_flit_hdr_t'(hdr));
+  endfunction
+
+  function bit is_payload();
+    ualink_dl_flit_hdr_t hdr = get_hdr();
+    return hdr.payload;
+  endfunction
+
+  // Ack or Replay Request, with payload or without (spec 6.6.3.2)
+  function bit is_command();
+    ualink_dl_flit_hdr_t hdr = get_hdr();
+    return hdr.op == UALINK_DL_OP_ACK || hdr.op == UALINK_DL_OP_REQUEST;
+  endfunction
+
   // --------------------------------------------------------------------------
   // CRC (spec 6.3.7): 802.3 CRC-32 over all 640 bytes with the CRC field as 0.
   // Bit i of the result is the coefficient of x^i; CRC0 holds x0..x7. This is
   // the reverse of the bit order of an Ethernet FCS.
   // --------------------------------------------------------------------------
+  // One table step does the work of eight single-bit steps.
+  protected static bit [31:0] s_crc_table[256];
+  protected static bit        s_crc_table_ready;
+
+  protected static function void build_crc_table();
+    bit [31:0] r;
+    for (int i = 0; i < 256; i++) begin
+      r = i;
+      repeat (8) r = r[0] ? ((r >> 1) ^ 32'hEDB8_8320) : (r >> 1);
+      s_crc_table[i] = r;
+    end
+    s_crc_table_ready = 1;
+  endfunction
+
   function bit [31:0] calc_crc();
     bit [31:0] r = '1;
+    if (!s_crc_table_ready) build_crc_table();
     for (int i = 0; i < UALINK_DL_FLIT_BYTES; i++) begin
       if (i < UALINK_DL_CRC_OFFSET) r[7:0] = r[7:0] ^ raw[i];
-      repeat (8) r = r[0] ? ((r >> 1) ^ 32'hEDB8_8320) : (r >> 1);
+      r = (r >> 8) ^ s_crc_table[r[7:0]];
     end
     r = ~r;                                        // here bit 0 = x31, as in Ethernet
     for (int i = 0; i < 32; i++) calc_crc[i] = r[31 - i];
@@ -127,8 +162,11 @@ class ualink_dl_flit extends uvm_sequence_item;
 
   virtual function string convert2string();
     ualink_dl_flit_hdr_t hdr = get_hdr();
-    return $sformatf("DL Flit id=%0d op=%03b payload=%0b seq=%0d SH=%02h %02h %02h %02h %02h CRC=%02h %02h %02h %02h",
-                     id, hdr.op, hdr.payload, hdr.seq_no,
+    ualink_dl_cmd_hdr_t  cmd = get_cmd_hdr();
+    string               seq = $sformatf("seq=%0d", hdr.seq_no);
+    if (is_command()) seq = $sformatf("ackReqSeq=%0d seqLo=%0d", cmd.ack_req_seq, cmd.seq_lo);
+    return $sformatf("DL Flit id=%0d op=%03b payload=%0b %s SH=%02h %02h %02h %02h %02h CRC=%02h %02h %02h %02h",
+                     id, hdr.op, hdr.payload, seq,
                      raw[seg_hdr_offset(0)], raw[seg_hdr_offset(1)], raw[seg_hdr_offset(2)],
                      raw[seg_hdr_offset(3)], raw[seg_hdr_offset(4)],
                      raw[UALINK_DL_CRC_OFFSET],     raw[UALINK_DL_CRC_OFFSET + 1],

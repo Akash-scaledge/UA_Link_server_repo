@@ -18,6 +18,8 @@ package ualink_dl_tb_pkg;
   `include "ualink_dl_tb_scoreboard.sv"
   `include "ualink_dl_tb_catcher.sv"
   `include "ualink_dl_back_to_back_env.sv"
+  `include "ualink_dl_tb_cw_link.sv"
+  `include "ualink_dl_llr_env.sv"
 
   // test/
   `include "ualink_dl_base_test.sv"
@@ -25,6 +27,9 @@ package ualink_dl_tb_pkg;
   `include "ualink_dl_random_test.sv"
   `include "ualink_dl_error_tests.sv"
   `include "ualink_dl_rx_error_tests.sv"
+  `include "ualink_dl_llr_base_test.sv"
+  `include "ualink_dl_link_tests.sv"
+  `include "ualink_dl_llr_nop_tests.sv"
 
 endpackage: ualink_dl_tb_pkg
 

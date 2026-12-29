@@ -4,8 +4,10 @@
 // ----------------------------------------------------------------------------
 // Transmit path of one endpoint:
 //   tl_export -> tl_in_fifo -> adapter -> tl_tx_fifo -> packer -> dl_ap
+// Release 2 mode (cfg.llr_enable) has one more step at the end:
+//   ... packer -> tx_ctrl (sequence number, header, CRC) -> dl_ap
 //
-// It has no sequencer or driver, because Release 1 has no pins.
+// It has no sequencer or driver, because the DL has no pins.
 // ----------------------------------------------------------------------------
 class ualink_dl_tx_agent extends uvm_component;
 
@@ -21,6 +23,7 @@ class ualink_dl_tx_agent extends uvm_component;
   uvm_tlm_fifo          #(ualink_dl_tl_flit)     tl_tx_fifo;  // bounded
   ualink_dl_tl_adapter                           adapter;
   ualink_dl_packer                               packer;
+  ualink_dl_tx_ctrl                              tx_ctrl;     // null in Release 1 mode
 
   // watches the fill level of tl_in_fifo
   protected uvm_analysis_imp #(ualink_tl_transaction, ualink_dl_tx_agent) m_level_imp;
@@ -45,6 +48,7 @@ class ualink_dl_tx_agent extends uvm_component;
     packer      = ualink_dl_packer::type_id::create("packer", this);
     adapter.cfg = cfg;
     packer.cfg  = cfg;
+    if (cfg.llr_enable) tx_ctrl = ualink_dl_tx_ctrl::type_id::create("tx_ctrl", this);
   endfunction
 
   virtual function void connect_phase(uvm_phase phase);
@@ -55,7 +59,8 @@ class ualink_dl_tx_agent extends uvm_component;
     adapter.out_port.connect(tl_tx_fifo.blocking_put_export);
     packer.in_port.connect(tl_tx_fifo.get_peek_export);
     tl_tx_fifo.put_ap.connect(accepted_ap);
-    packer.dl_ap.connect(dl_ap);
+    if (tx_ctrl != null) tx_ctrl.dl_ap.connect(dl_ap);
+    else                 packer.dl_ap.connect(dl_ap);
   endfunction
 
   // Called for every item that enters tl_in_fifo. The TL cannot be stalled through
@@ -75,7 +80,8 @@ class ualink_dl_tx_agent extends uvm_component;
   endfunction
 
   virtual function bit is_idle();
-    return tl_in_fifo.is_empty() && adapter.is_idle() && tl_tx_fifo.is_empty() && packer.is_idle();
+    return tl_in_fifo.is_empty() && adapter.is_idle() && tl_tx_fifo.is_empty() && packer.is_idle() &&
+           (tx_ctrl == null || !tx_ctrl.has_ready());
   endfunction
 
   virtual function void stop_threads();
@@ -86,6 +92,7 @@ class ualink_dl_tx_agent extends uvm_component;
   virtual function void clear_fifos();
     tl_in_fifo.flush();
     tl_tx_fifo.flush();
+    if (tx_ctrl != null) tx_ctrl.clear_state();
     m_warned     = 0;
     m_overflowed = 0;
   endfunction
@@ -93,6 +100,22 @@ class ualink_dl_tx_agent extends uvm_component;
   virtual function void start_threads();
     adapter.start_thread();
     packer.start_thread();
+  endfunction
+
+  // Release 2 mode, link down. Called by ualink_dl_slot_engine only.
+  // was_up = 1: drops everything that was accepted from the TL and returns the number
+  // of TL Flits lost. Before DL Up nothing was packed, so waiting TL Flits are kept.
+  virtual function int unsigned end_session(bit was_up);
+    if (!was_up) begin
+      tx_ctrl.clear_state();
+      return 0;
+    end
+    end_session = tl_in_fifo.used() + tl_tx_fifo.used() + tx_ctrl.n_ready_tl();
+    if (!adapter.is_idle())                          end_session++;   // waits for a place in tl_tx_fifo
+    if (!tx_ctrl.has_ready() && !packer.is_idle())   end_session++;   // carry-over of a TL Flit sent in part
+    stop_threads();
+    clear_fifos();
+    adapter.start_thread();
   endfunction
 
 endclass: ualink_dl_tx_agent

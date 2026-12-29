@@ -2,12 +2,17 @@
 `define UALINK_DL_ENV_SV
 
 // ----------------------------------------------------------------------------
-// ualink_dl_env : one reusable Data Link endpoint, Release 1
+// ualink_dl_env : one reusable Data Link endpoint
 //
 //   tl_tx_export  <- the TL's flit_ap          (ualink_tl_transaction)
 //   tl_rx_ap      -> rebuilt TL Flits          (ualink_dl_tl_flit)
 //   dl_tx_ap      -> DL Flits for the PL       (ualink_dl_flit)
 //   dl_rx_export  <- DL Flits from the PL      (ualink_dl_flit)
+//
+// Release 2 mode (cfg.llr_enable) adds NOP Flits, Acks, the DL link states and, step
+// by step, link level replay. It has two more ports, which may stay unconnected:
+//   rs_ind_export  <- indications of the RS     (ualink_dl_rs_item)
+//   link_status_ap -> changes of the link state (ualink_dl_link_status)
 //
 // The integration team creates the endpoints and connects them, for example:
 //   dl_a.dl_tx_ap.connect(dl_b.dl_rx_export);
@@ -26,10 +31,20 @@ class ualink_dl_env extends uvm_env;
   uvm_analysis_port   #(ualink_dl_flit)        dl_tx_ap;
   uvm_analysis_export #(ualink_dl_flit)        dl_rx_export;
 
+  // Release 2 mode. In Release 1 mode rs_ind_export is null and link_status_ap silent.
+  uvm_analysis_export #(ualink_dl_rs_item)     rs_ind_export;
+  uvm_analysis_port   #(ualink_dl_link_status) link_status_ap;
+
   ualink_dl_tx_agent   tx_agent;
   ualink_dl_rx_agent   rx_agent;
   ualink_dl_tx_checker tx_checker;     // null when cfg.checker_enable is 0
   ualink_dl_coverage   coverage;       // null when cfg.coverage_enable is 0
+
+  // Release 2 mode, otherwise null
+  ualink_dl_slot_engine  slot_engine;
+  ualink_dl_link_state   link_state;
+  ualink_dl_llr_coverage llr_coverage;
+  ualink_dl_slot_info    slot_info;    // may be replaced before connect_phase by a PL or a model
 
   function new(string name = "ualink_dl_env", uvm_component parent = null);
     super.new(name, parent);
@@ -37,6 +52,7 @@ class ualink_dl_env extends uvm_env;
     tl_rx_ap     = new("tl_rx_ap", this);
     dl_tx_ap     = new("dl_tx_ap", this);
     dl_rx_export = new("dl_rx_export", this);
+    link_status_ap = new("link_status_ap", this);
   endfunction
 
   virtual function void build_phase(uvm_phase phase);
@@ -55,6 +71,19 @@ class ualink_dl_env extends uvm_env;
     rx_agent.cfg = cfg;
     if (cfg.checker_enable)  tx_checker = ualink_dl_tx_checker::type_id::create("tx_checker", this);
     if (cfg.coverage_enable) coverage   = ualink_dl_coverage::type_id::create("coverage", this);
+    if (cfg.llr_enable) begin
+      rs_ind_export   = new("rs_ind_export", this);
+      slot_engine     = ualink_dl_slot_engine::type_id::create("slot_engine", this);
+      link_state      = ualink_dl_link_state::type_id::create("link_state", this);
+      slot_engine.cfg = cfg;
+      link_state.cfg  = cfg;
+      if (cfg.coverage_enable) llr_coverage = ualink_dl_llr_coverage::type_id::create("llr_coverage", this);
+      if (slot_info == null) begin
+        slot_info            = ualink_dl_slot_info::type_id::create("slot_info");
+        slot_info.interleave = cfg.cw_interleave;
+      end
+      link_state.clear_state();
+    end
   endfunction
 
   virtual function void connect_phase(uvm_phase phase);
@@ -69,7 +98,20 @@ class ualink_dl_env extends uvm_env;
     end
     if (coverage != null) begin
       tx_agent.dl_ap.connect(coverage.analysis_export);
-      rx_agent.gate.cov = coverage;
+      if (rx_agent.gate != null) rx_agent.gate.cov = coverage;
+    end
+    if (cfg.llr_enable) begin
+      rs_ind_export.connect(rx_agent.rs_export);
+      slot_engine.status_ap.connect(link_status_ap);
+      slot_engine.tx_agent     = tx_agent;
+      slot_engine.rx_agent     = rx_agent;
+      slot_engine.link_state   = link_state;
+      slot_engine.slot_info    = slot_info;
+      slot_engine.tx_checker   = tx_checker;
+      slot_engine.coverage     = coverage;
+      slot_engine.llr_coverage = llr_coverage;
+      tx_agent.tx_ctrl.cov     = llr_coverage;
+      if (tx_checker != null) tx_checker.llr_mode = 1;
     end
   endfunction
 
@@ -90,6 +132,22 @@ class ualink_dl_env extends uvm_env;
     end
   endtask
 
+  // Release 2 mode: the enable of the higher layer (spec 6.7.1.2). It is needed again
+  // after every link down. Call it when both ends are in DL Idle and no DL Flit is on
+  // the link any more, because the two ends do not agree on a new start otherwise.
+  virtual function void enable();
+    if (link_state != null) link_state.enable();
+  endfunction
+
+  // Release 2 mode: an error containment event takes the link down (spec 6.7.4)
+  virtual function void error_containment();
+    if (link_state != null) link_state.error_containment();
+  endfunction
+
+  virtual function bit is_link_up();
+    return link_state != null && link_state.is_up();
+  endfunction
+
   // The receiver stopped after an error and waits for reinit().
   virtual function bit is_halted();
     return rx_agent.is_halted();
@@ -100,14 +158,20 @@ class ualink_dl_env extends uvm_env;
   // Otherwise the sequence numbers of the two ends no longer match.
   virtual function void reinit();
     `uvm_info("DL_REINIT", "endpoint reinitialized", UVM_LOW)
+    if (slot_engine != null) slot_engine.stop_thread();
     tx_agent.stop_threads();
     rx_agent.stop_threads();
     tx_agent.clear_fifos();
     rx_agent.clear_fifos();
     if (tx_checker != null) tx_checker.reset();
     if (coverage != null)   coverage.reset();
+    if (cfg.llr_enable) begin
+      link_state.clear_state();
+      slot_info.restart();
+    end
     tx_agent.start_threads();
     rx_agent.start_threads();
+    if (slot_engine != null) slot_engine.start_thread();
   endfunction
 
   virtual function void check_phase(uvm_phase phase);
@@ -126,10 +190,24 @@ class ualink_dl_env extends uvm_env;
     `uvm_info("DL_STATS", $sformatf("TX: %0d TL Flits in %0d DL Flits, %0d TL items rejected, tl_in_fifo peak %0d",
                                     tx_agent.packer.n_tl_flits, tx_agent.packer.n_dl_flits,
                                     tx_agent.adapter.n_rejected, tx_agent.max_tl_in_level), UVM_LOW)
+    if (cfg.llr_enable) begin
+      report_llr();
+      return;
+    end
     `uvm_info("DL_STATS", $sformatf("RX: %0d TL Flits from %0d good DL Flits, %0d CRC / %0d header / %0d sequence errors, %0d NOP, %0d dropped%s",
                                     rx_agent.unpacker.n_tl_flits, rx_agent.gate.n_good, rx_agent.gate.n_bad_crc,
                                     rx_agent.gate.n_bad_hdr, rx_agent.gate.n_bad_seq, rx_agent.gate.n_nop,
                                     rx_agent.gate.n_dropped, is_halted() ? ", HALTED" : ""), UVM_LOW)
+  endfunction
+
+  protected virtual function void report_llr();
+    `uvm_info("DL_STATS", $sformatf("TX: %0d payload and %0d NOP Flits; headers: %0d Explicit, %0d Ack; %0d TL Flits lost at link down",
+                                    tx_agent.tx_ctrl.n_payload, tx_agent.tx_ctrl.n_nop, tx_agent.tx_ctrl.n_explicit,
+                                    tx_agent.tx_ctrl.n_acks, slot_engine.n_lost), UVM_LOW)
+    `uvm_info("DL_STATS", $sformatf("RX: %0d TL Flits; %0d payload and %0d NOP Flits accepted, %0d CRC / %0d header / %0d sequence errors, %0d dropped, %0d ignored while link down%s",
+                                    rx_agent.unpacker.n_tl_flits, rx_agent.rx_ctrl.n_payload, rx_agent.rx_ctrl.n_nop,
+                                    rx_agent.rx_ctrl.n_bad_crc, rx_agent.rx_ctrl.n_bad_hdr, rx_agent.rx_ctrl.n_bad_seq,
+                                    rx_agent.rx_ctrl.n_dropped, slot_engine.n_ignored, is_halted() ? ", STOPPED" : ""), UVM_LOW)
   endfunction
 
 endclass: ualink_dl_env

@@ -11,9 +11,11 @@
 //             segment stays zero.
 //   What does not fit is carried into the next segment, also across DL Flits.
 //
-//   Release 1 sends payload flits only: nothing is sent while there is neither a
-//   TL Flit nor carry-over. NOP Flits, Acks and replay follow in Release 2, DL
-//   messages (alternative sectors) in Release 3.
+//   Release 1 mode: the packer runs its own thread and also writes the flit header
+//   and the CRC. Nothing is sent while there is neither a TL Flit nor carry-over.
+//   Release 2 mode (cfg.llr_enable): ualink_dl_slot_engine calls build_payload();
+//   header and CRC are added when the flit is sent (ualink_dl_tx_ctrl).
+//   DL messages (alternative sectors) follow in Release 3.
 // ----------------------------------------------------------------------------
 class ualink_dl_packer extends ualink_dl_worker;
 
@@ -44,6 +46,26 @@ class ualink_dl_packer extends ualink_dl_worker;
   virtual function bit is_idle();
     return super.is_idle() && m_carry.size() == 0;
   endfunction
+
+  virtual task run_phase(uvm_phase phase);
+    if (!cfg.llr_enable) super.run_phase(phase);
+  endtask
+
+  // Packs the payload of one DL Flit in exactly one flit time. filled = 0 when there
+  // was neither a TL Flit nor carry-over; the flit is then not to be used.
+  // n_affected counts the TL Flits that need this DL Flit to arrive complete.
+  virtual task build_payload(output ualink_dl_flit flit, output bit filled, output int unsigned n_affected);
+    int unsigned n_before = n_tl_flits;
+    bit          carry_in = (m_carry.size() > 0);
+    flit = ualink_dl_flit::type_id::create("dl_flit");
+    for (int seg = 0; seg < UALINK_DL_SEGMENTS; seg++) build_segment(flit, seg);
+    n_affected = n_tl_flits - n_before + carry_in;
+    filled     = (n_affected > 0);
+    if (filled) begin
+      flit.id = n_dl_flits;
+      n_dl_flits++;
+    end
+  endtask
 
   virtual task main_loop();
     ualink_dl_tl_flit next_flit;

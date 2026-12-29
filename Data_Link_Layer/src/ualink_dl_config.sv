@@ -18,6 +18,18 @@ class ualink_dl_config extends uvm_object;
   int unsigned tl_in_warn_level  = 64;
   int unsigned tl_in_error_level = 1024;
 
+  // Release 2: link level replay and DL link states (spec 6.6, 6.7.1). With 0 the
+  // endpoint works exactly as in Release 1. Both ends of a link need the same value.
+  bit          llr_enable        = 0;
+
+  // Enable the link once after start-up and after reinit(). With 0 the higher layer
+  // has to call ualink_dl_env.enable().
+  bit          auto_enable       = 1;
+
+  // Codewords per FEC interleave group: 1, 2 or 4. Only used by the default
+  // ualink_dl_slot_info.
+  int unsigned cw_interleave     = 4;
+
   bit          checker_enable    = 1;
   bit          coverage_enable   = 1;
 
@@ -26,6 +38,9 @@ class ualink_dl_config extends uvm_object;
     `uvm_field_int(tl_tx_fifo_depth,  UVM_DEFAULT | UVM_DEC)
     `uvm_field_int(tl_in_warn_level,  UVM_DEFAULT | UVM_DEC)
     `uvm_field_int(tl_in_error_level, UVM_DEFAULT | UVM_DEC)
+    `uvm_field_int(llr_enable,        UVM_DEFAULT)
+    `uvm_field_int(auto_enable,       UVM_DEFAULT)
+    `uvm_field_int(cw_interleave,     UVM_DEFAULT | UVM_DEC)
     `uvm_field_int(checker_enable,    UVM_DEFAULT)
     `uvm_field_int(coverage_enable,   UVM_DEFAULT)
   `uvm_object_utils_end
@@ -38,6 +53,7 @@ class ualink_dl_config extends uvm_object;
   virtual function string validate();
     if (tick_ps == 0)         return "tick_ps must not be 0";
     if (tl_tx_fifo_depth < 2) return "tl_tx_fifo_depth must be at least 2";
+    if (!(cw_interleave inside {1, 2, 4})) return "cw_interleave must be 1, 2 or 4";
     return "";
   endfunction
 
