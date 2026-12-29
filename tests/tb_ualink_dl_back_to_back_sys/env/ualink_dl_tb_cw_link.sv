@@ -75,6 +75,12 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
   bit corrupt_group[int unsigned];
   bit lose_group[int unsigned];
 
+  // Scripted partner: the flits of the connected DL are replaced by script[], and by
+  // idle_flit when script[] is empty. See ualink_dl_tb_partner.
+  bit            scripted;
+  ualink_dl_flit script[$];
+  ualink_dl_flit idle_flit;
+
   int unsigned n_codewords;              // since the last restart
   int unsigned n_ctrl;
 
@@ -109,6 +115,7 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
     foreach (m_line[i]) if (m_line[i].flit != null && m_line[i].flit.is_payload()) n_payload++;
   endfunction
 
+  // Payload that the connected DL sent into a scripted link does not arrive.
   virtual function bit has_flits();
     if (m_sent != null) return 1;
     foreach (m_line[i]) if (m_line[i].flit != null) return 1;
@@ -143,6 +150,7 @@ class ualink_dl_tb_cw_link extends ualink_dl_tb_link;
     cw.due   = $realtime + (delay_slots * slot_ps + extra_delay_ps) * 1ps;
     cw.lost  = lose_cw.exists(cw.index) || lose_group.exists(cw.group);
     n_codewords++;
+    if (scripted) m_sent = (script.size() > 0) ? script.pop_front() : idle_flit;
     if (m_sent == null) n_ctrl++;
     else begin
       if (!$cast(cw.flit, m_sent.clone())) `uvm_fatal("DL_LINK", "clone failed")

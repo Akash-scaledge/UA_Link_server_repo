@@ -19,7 +19,9 @@ package ualink_dl_tb_pkg;
   `include "ualink_dl_tb_catcher.sv"
   `include "ualink_dl_back_to_back_env.sv"
   `include "ualink_dl_tb_cw_link.sv"
+  `include "ualink_dl_tb_ack_watch.sv"
   `include "ualink_dl_llr_env.sv"
+  `include "ualink_dl_tb_partner.sv"
 
   // test/
   `include "ualink_dl_base_test.sv"
@@ -30,6 +32,8 @@ package ualink_dl_tb_pkg;
   `include "ualink_dl_llr_base_test.sv"
   `include "ualink_dl_link_tests.sv"
   `include "ualink_dl_llr_nop_tests.sv"
+  `include "ualink_dl_llr_ack_tests.sv"
+  `include "ualink_dl_llr_buffer_tests.sv"
 
 endpackage: ualink_dl_tb_pkg
 

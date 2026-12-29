@@ -1,11 +1,11 @@
-# UALink Data Link (DL) layer VIP, Release 1 and Release 2 (milestone M1)
+# UALink Data Link (DL) layer VIP, Release 1 and Release 2 (up to milestone M2)
 
 One reusable UVM endpoint, `ualink_dl_env`. It packs 64-byte TL Flits into
 640-byte DL Flits and unpacks them again (UALink 200 Rev 1.0, section 6.3).
 It is TLM only: no pins and no clock.
 
 `ualink_dl_config.llr_enable` selects the mode. 0 is the default: Release 1, unchanged.
-1 is Release 2, see [Release 2 mode](#release-2-mode-milestone-m1). Both ends of a link need the same value.
+1 is Release 2, see [Release 2 mode](#release-2-mode). Both ends of a link need the same value.
 
 ## Ports
 
@@ -65,14 +65,15 @@ Every test ends with `TEST PASSED: <name>` or `TEST FAILED: <name>`.
 The error tests print the errors they provoke as `UVM_INFO` with the text
 `[expected error]`.
 
-## Release 2 mode, milestone M1
+## Release 2 mode
 
 Built so far: DL link states, NOP Flits, Explicit and Ack headers written when a flit is
-sent, and one thread per endpoint for all state changes (`ualink_dl_slot_engine`).
+sent, one thread per endpoint for all state changes (`ualink_dl_slot_engine`), the Tx and
+Rx replay buffers, and the processing of received Acks.
 
-**Not built yet:** received Acks and Replay Requests are not used (M2, M3). There is no
-replay buffer (M2), no ack timeout (M4) and no TL port that can refuse a flit (M5). After
-a CRC or sequence error the receiver delivers nothing more until the link goes down.
+**Not built yet:** Replay Requests and retransmission (M3), the ack timeout (M4) and a TL
+port that can refuse a flit (M5). After a CRC or sequence error the receiver delivers
+nothing more until the link goes down.
 
 | Addition to `ualink_dl_env` | Use |
 |---|---|
@@ -80,14 +81,19 @@ a CRC or sequence error the receiver delivers nothing more until the link goes d
 | `link_status_ap` | every change of the link state with its reason |
 | `enable()` | enable by the higher layer. Done once at start-up when `cfg.auto_enable` is 1, and needed again after every link down |
 | `error_containment()` | takes the link down |
+| `cfg.replay_depth` | entries of the Tx replay buffer, 1 to 255, default 64. For full rate it needs the round trip in flit times plus one |
 | `slot_info` | tells the transmitter which codewords the RS uses itself. A default without such codewords is built in |
 
 Each flit time has these steps: process what arrived earlier, update the link state, choose
 the source and the header, send, pack the next payload. A flit that arrives exactly on a
 slot boundary is processed in the next slot, so the simulation order does not matter.
 
+A payload is packed only after an entry of the Tx replay buffer was reserved. It gets its
+sequence number at its first transmission and stays in the buffer until an Ack covers it.
+While the buffer is full, NOP Flits are sent and further TL Flits wait in `tl_in_fifo`.
+
 At link down the DL drops every TL Flit that it accepted, resets all sequence numbers and
-reports the number of TL Flits. TL Flits that wait for the first DL Up are kept. Call
+reports how many were not acknowledged. TL Flits that wait for the first DL Up are kept. Call
 `enable()` again only when both ends are in DL Idle and no DL Flit is on the link.
 
 | Test (`make regress_r2`) | What it checks |
@@ -100,18 +106,30 @@ reports the number of TL Flits. TL Flits that wait for the first DL Up are kept.
 | `ualink_dl_link_down_test` | four control flits and error containment take the link down, three do not |
 | `ualink_dl_link_fault_test` | local and remote faults in DL Idle, DL NOP and DL Up |
 | `ualink_dl_link_restart_test` | 20 link downs at random times during traffic |
+| `ualink_dl_ack_basic_test` | every payload flit is acknowledged, by NOP and payload flits |
+| `ualink_dl_ack_multiple_test` | one Ack for the oldest flit, for some and for all |
+| `ualink_dl_ack_duplicate_test` | repeated Acks change nothing |
+| `ualink_dl_ack_invalid_test` | Acks that are too old, never sent or 0 remove nothing |
+| `ualink_dl_seq_wrap_test` | more than two rounds of sequence numbers with Acks |
+| `ualink_dl_seq_calc_test` | the 9-bit number is worked out from three bits, over the wrap |
+| `ualink_dl_seq_invalid_test` | number 0 and reserved op codes are dropped and reported |
+| `ualink_dl_reserve_commit_test` | life of an entry of the Tx replay buffer |
+| `ualink_dl_buffer_full_test` | depths 1, 4, 64 and 255: exactly that many flits without an Ack |
+| `ualink_dl_rx_buffer_test` | late consumption: order kept, nothing lost, Ack not delayed |
 
 These tests use a codeword link model (`ualink_dl_tb_cw_link`): one DL Flit or one control
 flit per flit time, with delay, FEC interleave groups, and errors in one codeword or a
-whole group. It creates RS indications only; it is no model of the PL.
+whole group. `ualink_dl_tb_partner` replaces one transmitter by flits written by hand.
+`ualink_dl_tb_ack_watch` checks every Ack from the traffic alone. The link model creates RS indications only; it is no model of the PL.
 
 ## Verification status
 
-- Release 2, M1 (Verilator 5.054 only, seeds 1 to 20): 12 Release 1 tests and 8 Release 2
-  tests pass. 15 faults were put into a scratch copy, and the Release 2 tests found each.
-  **Nothing of Release 2 has run on VCS yet**, and the TL + DL integration bench was not
-  simulated with this change, only checked with slang.
-
+- Release 2, M1 and M2 (Verilator 5.054, seeds 1 to 20): 12 Release 1 tests and 18
+  Release 2 tests pass. Of 30 faults put into scratch copies, the Release 2 tests found
+  29. The last one removed the range check for Acks, which changes nothing, because the
+  check against the content of the buffer is stricter.
+- The DL team reported on 29 December 2026 that all tests of M1 pass on VCS. M2 has not
+  run on VCS yet, and the TL + DL integration bench was not simulated with Release 2.
 - Release 1: the first eight tests pass on VCS with seeds 1 to 20, as reported by the DL team on
   24 December 2026. The four receive tests at the end of the table and `COV=1` have
   not run on VCS yet.

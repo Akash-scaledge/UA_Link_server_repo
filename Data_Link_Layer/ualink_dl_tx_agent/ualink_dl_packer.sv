@@ -53,14 +53,17 @@ class ualink_dl_packer extends ualink_dl_worker;
 
   // Packs the payload of one DL Flit in exactly one flit time. filled = 0 when there
   // was neither a TL Flit nor carry-over; the flit is then not to be used.
-  // n_affected counts the TL Flits that need this DL Flit to arrive complete.
-  virtual task build_payload(output ualink_dl_flit flit, output bit filled, output int unsigned n_affected);
+  // n_ended counts the TL Flits whose last sector is in this DL Flit.
+  virtual task build_payload(output ualink_dl_flit flit, output bit filled, output int unsigned n_ended);
     int unsigned n_before = n_tl_flits;
     bit          carry_in = (m_carry.size() > 0);
-    flit = ualink_dl_flit::type_id::create("dl_flit");
+    m_busy = carry_in;                                    // place() sets it as well
+    flit   = ualink_dl_flit::type_id::create("dl_flit");
     for (int seg = 0; seg < UALINK_DL_SEGMENTS; seg++) build_segment(flit, seg);
-    n_affected = n_tl_flits - n_before + carry_in;
-    filled     = (n_affected > 0);
+    m_busy = 0;
+    n_ended = n_tl_flits - n_before + carry_in;           // started or continued here
+    filled  = (n_ended > 0);
+    if (m_carry.size() > 0) n_ended--;                    // goes on in the next DL Flit
     if (filled) begin
       flit.id = n_dl_flits;
       n_dl_flits++;
@@ -151,6 +154,7 @@ class ualink_dl_packer extends ualink_dl_worker;
       else m_carry.push_back(tl.data[32*k +: 32]);
     end
     n_tl_flits++;
+    m_busy = 1;
   endfunction
 
   protected task wait_tick();

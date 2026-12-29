@@ -28,6 +28,19 @@ class ualink_dl_llr_base_test extends ualink_dl_base_test;
     cfg.tl_in_error_level = 100000;
   endfunction
 
+  virtual function void end_of_elaboration_phase(uvm_phase phase);
+    super.end_of_elaboration_phase(phase);
+    llr.watch_ab.depth = cfg.replay_depth;
+    llr.watch_ba.depth = cfg.replay_depth;
+  endfunction
+
+  // Only while no payload flit is outstanding
+  virtual function void set_depth(int unsigned depth);
+    cfg.replay_depth   = depth;
+    llr.watch_ab.depth = depth;
+    llr.watch_ba.depth = depth;
+  endfunction
+
   // Traffic in both directions with random pauses
   virtual task random_traffic(int unsigned bursts, int unsigned max_pause_slots = 3);
     repeat (bursts) begin

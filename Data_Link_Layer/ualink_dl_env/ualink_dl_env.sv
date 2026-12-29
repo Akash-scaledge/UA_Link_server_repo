@@ -111,6 +111,8 @@ class ualink_dl_env extends uvm_env;
       slot_engine.coverage     = coverage;
       slot_engine.llr_coverage = llr_coverage;
       tx_agent.tx_ctrl.cov     = llr_coverage;
+      rx_agent.rx_ctrl.cov     = llr_coverage;
+      rx_agent.rx_ctrl.tx_ctrl = tx_agent.tx_ctrl;
       if (tx_checker != null) tx_checker.llr_mode = 1;
     end
   endfunction
@@ -177,8 +179,9 @@ class ualink_dl_env extends uvm_env;
   virtual function void check_phase(uvm_phase phase);
     super.check_phase(phase);
     if (!tx_agent.is_idle())
-      `uvm_error("DL_END", $sformatf("transmit path still holds TL Flits: %0d in tl_in_fifo, %0d in tl_tx_fifo",
-                                     tx_agent.tl_in_fifo.used(), tx_agent.tl_tx_fifo.used()))
+      `uvm_error("DL_END", $sformatf("transmit path still holds TL Flits: %0d in tl_in_fifo, %0d in tl_tx_fifo, %0d DL Flits not acknowledged",
+                                     tx_agent.tl_in_fifo.used(), tx_agent.tl_tx_fifo.used(),
+                                     (tx_agent.tx_ctrl == null) ? 0 : tx_agent.tx_ctrl.n_outstanding()))
     if (!rx_agent.is_idle())
       `uvm_error("DL_END", "receive path still holds an incomplete TL Flit or unread DL Flits")
     if (tx_checker != null && !tx_checker.is_idle())
@@ -201,9 +204,12 @@ class ualink_dl_env extends uvm_env;
   endfunction
 
   protected virtual function void report_llr();
-    `uvm_info("DL_STATS", $sformatf("TX: %0d payload and %0d NOP Flits; headers: %0d Explicit, %0d Ack; %0d TL Flits lost at link down",
+    `uvm_info("DL_STATS", $sformatf("TX: %0d payload and %0d NOP Flits; headers: %0d Explicit, %0d Ack; %0d TL Flits not acknowledged at link down",
                                     tx_agent.tx_ctrl.n_payload, tx_agent.tx_ctrl.n_nop, tx_agent.tx_ctrl.n_explicit,
                                     tx_agent.tx_ctrl.n_acks, slot_engine.n_lost), UVM_LOW)
+    `uvm_info("DL_STATS", $sformatf("Tx replay buffer: at most %0d of %0d entries used, no space in %0d flit times; %0d Acks received, %0d ignored; Rx replay buffer: at most %0d used",
+                                    tx_agent.tx_ctrl.buffer.max_outstanding, cfg.replay_depth, tx_agent.tx_ctrl.n_full,
+                                    rx_agent.rx_ctrl.n_acks, rx_agent.rx_ctrl.n_acks_ignored, rx_agent.rx_buffer.max_used), UVM_LOW)
     `uvm_info("DL_STATS", $sformatf("RX: %0d TL Flits; %0d payload and %0d NOP Flits accepted, %0d CRC / %0d header / %0d sequence errors, %0d dropped, %0d ignored while link down%s",
                                     rx_agent.unpacker.n_tl_flits, rx_agent.rx_ctrl.n_payload, rx_agent.rx_ctrl.n_nop,
                                     rx_agent.rx_ctrl.n_bad_crc, rx_agent.rx_ctrl.n_bad_hdr, rx_agent.rx_ctrl.n_bad_seq,

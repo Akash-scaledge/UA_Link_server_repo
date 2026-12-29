@@ -57,6 +57,8 @@ localparam bit [2:0] UALINK_DL_OP_REQUEST  = 3'b011;
 localparam bit [8:0] UALINK_DL_SEQ_DEFAULT       = 9'h1FF;
 localparam int       UALINK_DL_EXPLICIT_INTERVAL = 7;      // 6.6.5.6, 6.6.6.7
 
+localparam int       UALINK_DL_SEQ_WINDOW        = 256;    // range checks of 6.6.6.3
+
 // DL link states (section 6.7.1)
 localparam int UALINK_DL_UP_NOPS_SENT     = 10;   // DL NOP to DL Up
 localparam int UALINK_DL_UP_FLITS_RCVD    = 2;    // DL NOP to DL Up, consecutive
@@ -122,6 +124,12 @@ endfunction
 
 function automatic bit [8:0] ualink_dl_next_seq(bit [8:0] seq_no);
   return (seq_no == UALINK_DL_SEQ_MAX) ? 9'd1 : seq_no + 9'd1;
+endfunction
+
+// (to - from) % 511 of section 6.6.6, for sequence numbers 1 to 511
+function automatic int unsigned ualink_dl_seq_distance(bit [8:0] from_seq, bit [8:0] to_seq);
+  int d = int'(to_seq) - int'(from_seq);
+  return (d < 0) ? d + UALINK_DL_SEQ_MAX : d;
 endfunction
 
 `endif // UALINK_DL_TYPES_SV

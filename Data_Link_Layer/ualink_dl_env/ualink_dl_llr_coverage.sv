@@ -14,6 +14,9 @@ class ualink_dl_llr_coverage extends uvm_component;
   protected bit [8:0]               m_seq_no;
   protected ualink_dl_state_e       m_from, m_to;
   protected ualink_dl_link_reason_e m_reason;
+  protected int unsigned            m_removed;
+  protected bit                     m_ack_in_range;
+  protected int unsigned            m_used, m_depth;
 
   covergroup cg_tx;
     option.per_instance = 1;
@@ -46,10 +49,29 @@ class ualink_dl_llr_coverage extends uvm_component;
     }
   endgroup
 
+  covergroup cg_ack;
+    option.per_instance = 1;
+    cp_removed: coverpoint m_removed { bins none = {0};  bins one = {1};  bins few = {[2:7]};  bins many = {[8:255]}; }
+  endgroup
+
+  covergroup cg_ack_ignored;
+    option.per_instance = 1;
+    cp_reason: coverpoint m_ack_in_range { bins out_of_range = {0};  bins never_sent = {1}; }
+  endgroup
+
+  covergroup cg_buffer;
+    option.per_instance = 1;
+    cp_used: coverpoint m_used { bins empty = {0};  bins one = {1};  bins more = {[2:255]}; }
+    cp_free: coverpoint (m_depth - m_used) { bins full = {0};  bins one_free = {1};  bins more = {[2:255]}; }
+  endgroup
+
   function new(string name = "ualink_dl_llr_coverage", uvm_component parent = null);
     super.new(name, parent);
     cg_tx   = new();
     cg_link = new();
+    cg_ack         = new();
+    cg_ack_ignored = new();
+    cg_buffer      = new();
   endfunction
 
   virtual function void sample_tx(ualink_dl_flit_hdr_t hdr, bit [8:0] seq_no);
@@ -57,6 +79,23 @@ class ualink_dl_llr_coverage extends uvm_component;
     m_op      = hdr.op;
     m_seq_no  = seq_no;
     cg_tx.sample();
+  endfunction
+
+  virtual function void sample_ack(int unsigned n_removed);
+    m_removed = n_removed;
+    cg_ack.sample();
+  endfunction
+
+  // in_range = 1: allowed by the formula of 6.6.6.3, but no such flit was sent
+  virtual function void sample_ack_ignored(bit in_range);
+    m_ack_in_range = in_range;
+    cg_ack_ignored.sample();
+  endfunction
+
+  virtual function void sample_buffer(int unsigned used, int unsigned depth);
+    m_used  = used;
+    m_depth = depth;
+    cg_buffer.sample();
   endfunction
 
   virtual function void sample_link(ualink_dl_link_status status);

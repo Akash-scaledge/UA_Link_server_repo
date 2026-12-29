@@ -237,6 +237,11 @@ class ualink_dl_link_restart_test extends ualink_dl_llr_base_test;
   virtual function void check_results();
     expect_count("TL Flits A to B, delivered or lost with the link", env.sb_ab.n_matched + env.sb_ab.n_lost, env.src_a.n_sent);
     expect_count("TL Flits B to A, delivered or lost with the link", env.sb_ba.n_matched + env.sb_ba.n_lost, env.src_b.n_sent);
+    // The DL may count more, because it does not know what arrived without an Ack.
+    if (env.dl_a.slot_engine.n_lost < env.sb_ab.n_lost || env.dl_b.slot_engine.n_lost < env.sb_ba.n_lost)
+      `uvm_error("DL_COUNT", $sformatf("lost TL Flits reported by the DL: %0d and %0d, but %0d and %0d are missing",
+                                       env.dl_a.slot_engine.n_lost, env.dl_b.slot_engine.n_lost,
+                                       env.sb_ab.n_lost, env.sb_ba.n_lost))
   endfunction
 endclass: ualink_dl_link_restart_test
 

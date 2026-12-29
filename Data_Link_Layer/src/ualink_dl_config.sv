@@ -30,6 +30,15 @@ class ualink_dl_config extends uvm_object;
   // ualink_dl_slot_info.
   int unsigned cw_interleave     = 4;
 
+  // Entries of the Tx replay buffer, 1 to 255 (spec 6.6.6.5). Full rate needs about
+  // one round trip in flit times.
+  int unsigned replay_depth      = 64;
+
+  // Rx replay buffer: fill level that is reported as an error, and flit times until a
+  // flit is consumed (for tests, normally 0)
+  int unsigned rx_buffer_level   = 64;
+  int unsigned rx_consume_delay  = 0;
+
   bit          checker_enable    = 1;
   bit          coverage_enable   = 1;
 
@@ -41,6 +50,9 @@ class ualink_dl_config extends uvm_object;
     `uvm_field_int(llr_enable,        UVM_DEFAULT)
     `uvm_field_int(auto_enable,       UVM_DEFAULT)
     `uvm_field_int(cw_interleave,     UVM_DEFAULT | UVM_DEC)
+    `uvm_field_int(replay_depth,      UVM_DEFAULT | UVM_DEC)
+    `uvm_field_int(rx_buffer_level,   UVM_DEFAULT | UVM_DEC)
+    `uvm_field_int(rx_consume_delay,  UVM_DEFAULT | UVM_DEC)
     `uvm_field_int(checker_enable,    UVM_DEFAULT)
     `uvm_field_int(coverage_enable,   UVM_DEFAULT)
   `uvm_object_utils_end
@@ -54,6 +66,7 @@ class ualink_dl_config extends uvm_object;
     if (tick_ps == 0)         return "tick_ps must not be 0";
     if (tl_tx_fifo_depth < 2) return "tl_tx_fifo_depth must be at least 2";
     if (!(cw_interleave inside {1, 2, 4})) return "cw_interleave must be 1, 2 or 4";
+    if (!(replay_depth inside {[1:255]}))  return "replay_depth must be 1 to 255";
     return "";
   endfunction
 

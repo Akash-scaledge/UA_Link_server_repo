@@ -5,9 +5,9 @@
 // Receive control in Release 2 mode (spec 6.6.6.2 to 6.6.6.4). It has no thread:
 // ualink_dl_slot_engine calls process() for every received DL Flit.
 //
-// Milestone M1: CRC check, sequence number calculation, delivery in order.
-//   Not yet: processing of received Acks (M2) and Replay Requests (M3), and the Rx
-//   replay state (M3). After a CRC error or an unexpected number nothing more is
+// Milestone M2: CRC check, Ack processing, sequence number calculation, delivery of the
+//   accepted flits in order.
+//   Not yet: Replay Requests and the Rx replay state (M3). After a CRC error or an unexpected number nothing more is
 //   delivered until the link goes down, as in Release 1.
 // ----------------------------------------------------------------------------
 class ualink_dl_rx_ctrl extends uvm_component;
@@ -16,14 +16,19 @@ class ualink_dl_rx_ctrl extends uvm_component;
 
   uvm_analysis_port #(ualink_dl_flit) good_ap;     // accepted payload flits
 
-  // Register of spec 6.6.4.2, written only here
-  protected bit [8:0] rx_last_seq_calc = UALINK_DL_SEQ_DEFAULT;
+  ualink_dl_tx_ctrl      tx_ctrl;                  // of the same endpoint
+  ualink_dl_llr_coverage cov;                      // null when coverage is off
 
-  protected bit       m_stopped;                   // M1 only, see above
+  // Registers of spec 6.6.4, written only here
+  protected bit [8:0] rx_last_seq_calc = UALINK_DL_SEQ_DEFAULT;
+  protected bit [8:0] rx_last_ack      = UALINK_DL_SEQ_DEFAULT;
+
+  protected bit       m_stopped;                   // until M3, see above
 
   // statistics
   int unsigned n_payload, n_nop, n_bad_crc, n_bad_seq, n_bad_hdr, n_dropped;
   int unsigned n_acks, n_requests;                 // received
+  int unsigned n_acks_ignored;                     // number out of range
 
   function new(string name = "ualink_dl_rx_ctrl", uvm_component parent = null);
     super.new(name, parent);
@@ -32,12 +37,17 @@ class ualink_dl_rx_ctrl extends uvm_component;
 
   virtual function void clear_state();
     rx_last_seq_calc = UALINK_DL_SEQ_DEFAULT;
+    rx_last_ack      = UALINK_DL_SEQ_DEFAULT;
     m_stopped        = 0;
   endfunction
 
   // Number of the last flit accepted in order. The transmitter sends it as Ack.
   virtual function bit [8:0] get_last_seq();
     return rx_last_seq_calc;
+  endfunction
+
+  virtual function bit [8:0] get_last_ack();
+    return rx_last_ack;
   endfunction
 
   virtual function bit is_stopped();
@@ -68,7 +78,7 @@ class ualink_dl_rx_ctrl extends uvm_component;
     end
     if (!check_header(flit)) return;
 
-    if (hdr.op == UALINK_DL_OP_ACK)     n_acks++;
+    if (hdr.op == UALINK_DL_OP_ACK)     process_ack(cmd.ack_req_seq);
     if (hdr.op == UALINK_DL_OP_REQUEST) n_requests++;
     if (m_stopped) begin
       n_dropped++;
@@ -88,6 +98,26 @@ class ualink_dl_rx_ctrl extends uvm_component;
       good_ap.write(flit);
     end
     else n_nop++;
+  endfunction
+
+  // Ack rules (6.6.6.3). An Ack that repeats the last one is valid and removes nothing.
+  protected virtual function void process_ack(bit [8:0] ack);
+    int unsigned n        = ualink_dl_seq_distance(rx_last_ack, ack);
+    bit          in_range = (n <= UALINK_DL_SEQ_WINDOW) &&
+                            (ualink_dl_seq_distance(ack, tx_ctrl.get_last_seq()) <= UALINK_DL_SEQ_WINDOW);
+    n_acks++;
+    // With 0 or 1 flits outstanding the range also holds numbers that were never sent.
+    // They are ignored as well (assumption Q6).
+    if (!in_range || n > tx_ctrl.n_outstanding()) begin
+      n_acks_ignored++;
+      if (cov != null) cov.sample_ack_ignored(in_range);
+      `uvm_warning("DL_RX_ACK", $sformatf("Ack %0d ignored: last Ack %0d, last flit sent %0d", ack, rx_last_ack,
+                                          tx_ctrl.get_last_seq()))
+      return;
+    end
+    if (cov != null) cov.sample_ack(n);
+    rx_last_ack = ack;
+    tx_ctrl.acknowledge(n);
   endfunction
 
   // Flits that are dropped before the sequence check: op codes that are reserved

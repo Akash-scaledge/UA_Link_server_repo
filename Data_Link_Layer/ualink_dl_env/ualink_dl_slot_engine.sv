@@ -31,7 +31,7 @@ class ualink_dl_slot_engine extends ualink_dl_worker;
   // statistics
   int unsigned n_slots;
   int unsigned n_ignored;                // DL Flits received in DL Fault or DL Idle
-  int unsigned n_lost;                   // accepted TL Flits dropped at link down
+  int unsigned n_lost;                   // accepted TL Flits not acknowledged at link down
 
   function new(string name = "ualink_dl_slot_engine", uvm_component parent = null);
     super.new(name, parent);
@@ -51,9 +51,10 @@ class ualink_dl_slot_engine extends ualink_dl_worker;
       receive();
       update_link();
       transmit();
-      if (link_state.is_up() && !tx_agent.tx_ctrl.has_ready()) begin
+      tx_agent.tx_ctrl.check_rules(rx_agent.rx_ctrl.get_last_ack());
+      if (link_state.is_up() && tx_agent.tx_ctrl.reserve()) begin
         tx_agent.packer.build_payload(flit, filled, n_tl);       // takes one flit time
-        if (filled) tx_agent.tx_ctrl.set_ready(flit, n_tl);
+        tx_agent.tx_ctrl.packing_done(filled, flit, n_tl);
       end
       else #(UALINK_DL_TICKS_PER_FLIT * cfg.tick_ps * 1ps);
     end
@@ -62,6 +63,7 @@ class ualink_dl_slot_engine extends ualink_dl_worker;
   protected virtual function void receive();
     ualink_dl_flit    flit;
     ualink_dl_rs_item rs;
+    rx_agent.rx_buffer.next_slot();
     while (rx_agent.rx_queue.pop(flit, rs)) begin
       if (rs != null) link_state.rs_indication(rs.kind);
       else begin
@@ -85,13 +87,13 @@ class ualink_dl_slot_engine extends ualink_dl_worker;
     if (was_active && !link_state.is_active()) status.n_lost = end_session(from_state == UALINK_DL_UP);
     if (llr_coverage != null) llr_coverage.sample_link(status);
     `uvm_info("DL_LINK", $sformatf("%s%s", status.convert2string(),
-                                   status.n_lost ? $sformatf(", %0d accepted TL Flits lost", status.n_lost) : ""), UVM_LOW)
+                                   status.n_lost ? $sformatf(", %0d accepted TL Flits not acknowledged", status.n_lost) : ""), UVM_LOW)
     status_ap.write(status);
   endfunction
 
   // Link down: both directions go back to their default values and everything that
-  // was accepted is dropped (assumption Q2). Returns the number of TL Flits that are
-  // known to be lost here. TL Flits already sent may be lost as well.
+  // was accepted is dropped (assumption Q2). Returns the number of accepted TL Flits
+  // that were not acknowledged.
   protected virtual function int unsigned end_session(bit was_up);
     end_session = tx_agent.end_session(was_up);
     rx_agent.end_session();

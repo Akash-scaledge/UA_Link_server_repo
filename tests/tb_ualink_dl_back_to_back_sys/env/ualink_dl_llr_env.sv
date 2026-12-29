@@ -34,6 +34,7 @@ class ualink_dl_llr_env extends ualink_dl_back_to_back_env;
   ualink_dl_tb_cw_link    cw_ab,  cw_ba;       // link_ab and link_ba
   ualink_dl_tb_slot_info  slot_a, slot_b;
   ualink_dl_tb_status_rec stat_a, stat_b;
+  ualink_dl_tb_ack_watch  watch_ab, watch_ba;  // payload A to B with the Acks of B, and reverse
   uvm_analysis_port #(ualink_dl_rs_item) rs_a_ap, rs_b_ap;
 
   protected bit m_active[2];                   // in DL NOP or DL Up
@@ -54,6 +55,8 @@ class ualink_dl_llr_env extends ualink_dl_back_to_back_env;
     stat_a.env     = this;
     stat_b.env     = this;
     stat_b.at_b    = 1;
+    watch_ab       = ualink_dl_tb_ack_watch::type_id::create("watch_ab", this);
+    watch_ba       = ualink_dl_tb_ack_watch::type_id::create("watch_ba", this);
     rs_a_ap        = new("rs_a_ap", this);
     rs_b_ap        = new("rs_b_ap", this);
   endfunction
@@ -64,6 +67,14 @@ class ualink_dl_llr_env extends ualink_dl_back_to_back_env;
     cw_ba.rs_ap.connect(dl_a.rs_ind_export);
     rs_a_ap.connect(dl_a.rs_ind_export);
     rs_b_ap.connect(dl_b.rs_ind_export);
+    dl_a.dl_tx_ap.connect(watch_ab.sent_imp);
+    cw_ab.out_ap.connect(watch_ab.arrived_imp);
+    dl_b.dl_tx_ap.connect(watch_ab.ack_sent_imp);
+    cw_ba.out_ap.connect(watch_ab.ack_arrived_imp);
+    dl_b.dl_tx_ap.connect(watch_ba.sent_imp);
+    cw_ba.out_ap.connect(watch_ba.arrived_imp);
+    dl_a.dl_tx_ap.connect(watch_ba.ack_sent_imp);
+    cw_ab.out_ap.connect(watch_ba.ack_arrived_imp);
     dl_a.link_status_ap.connect(stat_a.analysis_export);
     dl_b.link_status_ap.connect(stat_b.analysis_export);
   endfunction
@@ -114,6 +125,8 @@ class ualink_dl_llr_env extends ualink_dl_back_to_back_env;
       else   sb_ab.mark_lost();
     end
     m_active[b] = status.to_state inside {UALINK_DL_NOP, UALINK_DL_UP};
+    watch_ab.set_active(m_active[0] && m_active[1]);
+    watch_ba.set_active(m_active[0] && m_active[1]);
     if (!m_active[0] && !m_active[1]) begin
       sb_ab.drop_marked();
       sb_ba.drop_marked();
@@ -171,6 +184,8 @@ class ualink_dl_llr_env extends ualink_dl_back_to_back_env;
   virtual function void reinit();
     m_active[0] = 0;
     m_active[1] = 0;
+    watch_ab.set_active(0);
+    watch_ba.set_active(0);
     super.reinit();
   endfunction
 

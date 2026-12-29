@@ -49,6 +49,7 @@ class ualink_dl_tx_agent extends uvm_component;
     adapter.cfg = cfg;
     packer.cfg  = cfg;
     if (cfg.llr_enable) tx_ctrl = ualink_dl_tx_ctrl::type_id::create("tx_ctrl", this);
+    if (tx_ctrl != null) tx_ctrl.cfg = cfg;
   endfunction
 
   virtual function void connect_phase(uvm_phase phase);
@@ -81,7 +82,7 @@ class ualink_dl_tx_agent extends uvm_component;
 
   virtual function bit is_idle();
     return tl_in_fifo.is_empty() && adapter.is_idle() && tl_tx_fifo.is_empty() && packer.is_idle() &&
-           (tx_ctrl == null || !tx_ctrl.has_ready());
+           (tx_ctrl == null || tx_ctrl.is_idle());
   endfunction
 
   virtual function void stop_threads();
@@ -103,16 +104,16 @@ class ualink_dl_tx_agent extends uvm_component;
   endfunction
 
   // Release 2 mode, link down. Called by ualink_dl_slot_engine only.
-  // was_up = 1: drops everything that was accepted from the TL and returns the number
-  // of TL Flits lost. Before DL Up nothing was packed, so waiting TL Flits are kept.
+  // was_up = 1: drops everything that was accepted from the TL and returns the number of
+  // TL Flits that were not acknowledged. Some of them may still have arrived. Before DL Up nothing was packed, so waiting TL Flits are kept.
   virtual function int unsigned end_session(bit was_up);
     if (!was_up) begin
       tx_ctrl.clear_state();
       return 0;
     end
-    end_session = tl_in_fifo.used() + tl_tx_fifo.used() + tx_ctrl.n_ready_tl();
-    if (!adapter.is_idle())                          end_session++;   // waits for a place in tl_tx_fifo
-    if (!tx_ctrl.has_ready() && !packer.is_idle())   end_session++;   // carry-over of a TL Flit sent in part
+    end_session = tl_in_fifo.used() + tl_tx_fifo.used() + tx_ctrl.buffer.n_tl();
+    if (!adapter.is_idle()) end_session++;     // waits for a place in tl_tx_fifo
+    if (!packer.is_idle())  end_session++;     // carry-over
     stop_threads();
     clear_fifos();
     adapter.start_thread();
