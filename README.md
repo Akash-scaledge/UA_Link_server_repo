@@ -357,17 +357,17 @@ It is always on: no plusarg or make variable is needed.
 
 One file per UPLI link, in the folder `simv` runs in (`tests/tb_ualink_upli_back_to_back_sys/sim/`),
 overwritten by each run (`make clean` deletes them). Each accelerator has two UPLI links per station, and the
-file name says which one it is: `upli_acc<ID>_s<station>_orig<APP|TL>_comp<TL|APP>.log`.
+file name says which one it is: `acc<ID>_s<station>_orig<APP|TL>.log`.
 
 | File | Link | Originator | Completer | What you see |
 |---|---|---|---|---|
-| `upli_acc00A_s0_origAPP_compTL.log` | A0 | A's application | TL-A | requests that A makes, and the responses A gets |
-| `upli_acc00B_s0_origTL_compAPP.log` | B1 | TL-B | B's application | the same requests when they reach B, and B's answers |
-| `upli_acc00B_s0_origAPP_compTL.log` | B0 | B's application | TL-B | requests that B makes, and the responses B gets |
-| `upli_acc00A_s0_origTL_compAPP.log` | A1 | TL-A | A's application | the same requests when they reach A, and A's answers |
+| `acc00A_s0_origAPP.log` | A0 | A's application | TL-A | requests that A makes, and the responses A gets |
+| `acc00B_s0_origTL.log` | B1 | TL-B | B's application | the same requests when they reach B, and B's answers |
+| `acc00B_s0_origAPP.log` | B0 | B's application | TL-B | requests that B makes, and the responses B gets |
+| `acc00A_s0_origTL.log` | A1 | TL-A | A's application | the same requests when they reach A, and A's answers |
 
 Station 1 has the same four files with `s1`. A request is in two files, with the same tag: A's Read is in
-`acc00A..origAPP_compTL`, then in `acc00B..origTL_compAPP`; its RdRsp is in the second one first. Each file
+`acc00A..origAPP`, then in `acc00B..origTL`; its RdRsp is in the second one first. Each file
 starts with a HOW TO READ block, then the column header.
 
 #### Layout
@@ -433,7 +433,7 @@ for credits.
 #### Problems
 
 A line starting with `**` under an entry reports a problem with that entry
-(`grep -F '**' upli_*.log` lists them all):
+(`grep -F '**' acc*.log` lists them all):
 
 | Text | Meaning |
 |---|---|
@@ -460,11 +460,11 @@ has outstanding requests or problems, the main sim log also gets a `UPLI_TRACE` 
 #### Useful commands
 
 ```bash
-grep ' TX ' upli_acc00A_s0_origAPP_compTL.log     # what A's application sends
-grep -v Credit upli_acc00A_s0_origAPP_compTL.log  # traffic only, no credit lines
-grep ' 01a ' upli_*.log                 # follow tag 0x01a through every hop
-grep -F '**' upli_*.log                 # every problem
-grep -A20 'Summary' upli_*.log          # the summaries
+grep ' TX ' acc00A_s0_origAPP.log     # what A's application sends
+grep -v Credit acc00A_s0_origAPP.log  # traffic only, no credit lines
+grep ' 01a ' acc*.log                  # follow tag 0x01a through every hop
+grep -F '**' acc*.log                  # every problem
+grep -A20 'Summary' acc*.log           # the summaries
 ```
 
 #### How it is built
@@ -944,7 +944,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Credit return after a beat is received | Done (`upli_credit_return_test`, `upli_credit_init_test`) — same port, same Pool bit and VC as the beat (also for Pool credits), up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
 | Completer memory model (write then read back) | Done (`upli_mem_wr_rd_test`) — byte-addressed, per accelerator, `cfg.mem`; atomics do not change memory yet <!-- [mem-model] --> |
 | Write/read data integrity scoreboard, tag / one-response checks | Done (`upli_sb_rand_test`; also active in every other test) — reference memory, RdRsp checked on the target and requester links, forwarding check, end-of-test memory compare <!-- [upli-sb] --> |
-| Transaction log | Done — always written: `sim/upli_acc<ID>_s<station>_orig<APP\|TL>_comp<TL\|APP>.log` (see section 4) |
+| Transaction log | Done — always written: `sim/acc<ID>_s<station>_orig<APP\|TL>.log` (see section 4) |
 | DL Flit log | Done — always written: `sim/dl_from_acc<ID>_s<station>p<port>.log` (see section 4) <!-- [dl-log] --> |
 | TL TX flits → TL RX decode between A and B | Done (`ualink_tl_flit_test`, `ualink_tl_bidir_rand_test`) — uncompressed fields <!-- [tl-flit] --> |
 | TL flow control | Done (`ualink_tl_flow_control_test`) — Pool and VC credits; no Shared Data Buffer mode |

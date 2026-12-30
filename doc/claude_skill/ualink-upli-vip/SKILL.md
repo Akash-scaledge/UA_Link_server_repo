@@ -231,8 +231,8 @@ Known limitations:
   stays current.
 - Compile-check before handing over when possible (e.g. slang/pyslang against UVM sources); the
   modport-to-class-member assignments in `*_common::set_interface` are accepted by VCS.
-- Transaction log (always on): one file per UPLI link, `sim/upli_acc<ID>_s<station>_origAPP_compTL.log`
-  (link 0) and `..._origTL_compAPP.log` (link 1). Dir is TX or RX, seen from the originator;
+- Transaction log (always on): one file per UPLI link, `sim/acc<ID>_s<station>_origAPP.log`
+  (link 0) and `..._origTL.log` (link 1). Dir is TX or RX, seen from the originator;
   `ualink_upli_txn_logger` on each link's originator `orig_mon_ap`, built by the basic env.
   PCIe-VIP style: one entry per transaction (Request + write data, WrRsp, RdRsp + beats), wide columns
   (Time ns = Request / first beat, single column since UPLI is parallel; Dir, Type, Tag, Cmd/Status, Address, Bytes, Beats, P, VC, CrdLeft, Lat), data as

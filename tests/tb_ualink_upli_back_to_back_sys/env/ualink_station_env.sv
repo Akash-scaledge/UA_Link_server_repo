@@ -47,7 +47,7 @@ class ualink_station_env extends uvm_env;
     make_trace.link_name = link;
     make_trace.orig_name = orig;
     make_trace.comp_name = comp;
-    make_trace.file_name = $sformatf("upli_%s_s%0d_%s.log", file_label, cfg.id, roles);
+    make_trace.file_name = $sformatf("%s_s%0d_%s.log", file_label, cfg.id, roles);
     make_trace.station   = cfg.id;
   endfunction
 
@@ -81,8 +81,8 @@ class ualink_station_env extends uvm_env;
       end
     end
 
-    trace_app = make_trace("trace_app", {label, "0"}, {"App", label}, {"TL-", label}, "origAPP_compTL");
-    trace_tl  = make_trace("trace_tl",  {label, "1"}, {"TL-", label}, {"App", label}, "origTL_compAPP");
+    trace_app = make_trace("trace_app", {label, "0"}, {"App", label}, {"TL-", label}, "origAPP");
+    trace_tl  = make_trace("trace_tl",  {label, "1"}, {"TL-", label}, {"App", label}, "origTL");
     tdm_app   = make_tdm("tdm_app", {label, "0"}, cfg.app_cfg.upli_vif.get_orignator_if(0));
     tdm_tl    = make_tdm("tdm_tl",  {label, "1"}, cfg.app_cfg.upli_vif.get_orignator_if(1));
   endfunction
