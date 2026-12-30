@@ -9,7 +9,8 @@
 //   all eight channels of the link. It writes one entry per transaction:
 //     Request (+ all its OrigData beats), WrRsp, RdRsp (all beats), and one
 //     line per credit update. Responses are paired with their request by tag.
-//   Several loggers can share one file. A summary is written at the end.
+//   Dir is seen from the originator of the link: TX = it sends, RX = it receives.
+//   A summary is written at the end.
 //   The file starts with a HOW TO READ block.
 // ----------------------------------------------------------------------------
 
@@ -71,7 +72,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
   protected realtime wr_lat_min, wr_lat_max, wr_lat_sum;  protected int wr_lat_n;
 
   // column layout (prefix of every entry; Data starts after it)
-  localparam string FMT = "%-4s %15s %-11s %-11s %-4s %-17s %-15s %5s %5s %1s %-4s %-13s %11s  ";
+  localparam string FMT = "%-4s %15s %-3s %-11s %-4s %-17s %-15s %5s %5s %1s %-4s %-13s %11s  ";
 
   function new(string name = "ualink_upli_txn_logger", uvm_component parent = null);
     super.new(name, parent);
@@ -125,21 +126,25 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     $fdisplay(f, "# UALink UPLI transaction log : %s", file_name);
     $fdisplay(f, "##################################################################################################");
     $fdisplay(f, "# HOW TO READ THIS LOG");
-    $fdisplay(f, "#   File name: upli_from_acc<ID>_s<station>.log, with the ID of the requesting accelerator in hex.");
-    $fdisplay(f, "#   upli_from_acc00A_s0.log : requests made by accelerator A (ID 0x00A) on its station 0");
-    $fdisplay(f, "#   (links A0, B1) and the responses of B (ID 0x00B) to them");
-    $fdisplay(f, "#   A request is logged once per link it crosses, with the same Tag: A's Read shows on A0");
-    $fdisplay(f, "#   (AppA->TL-A), then on B1 (TL-B->AppB); its RdRsp shows on B1 first, then on A0.");
+    $fdisplay(f, "#   This file has ONE UPLI link: %s = originator, %s = completer.", orig_name, comp_name);
+    $fdisplay(f, "#   File name: upli_acc<ID>_s<station>_orig<APP|TL>_comp<TL|APP>.log. <ID> is the accelerator");
+    $fdisplay(f, "#   that the link is in, orig and comp say who is originator and completer:");
+    $fdisplay(f, "#     origAPP_compTL : requests that this accelerator makes, and the responses it gets");
+    $fdisplay(f, "#     origTL_compAPP : requests that came from the other accelerator, and the answers to them");
+    $fdisplay(f, "#   A request is in two files, with the same Tag: origAPP_compTL of the accelerator that");
+    $fdisplay(f, "#   makes it, then origTL_compAPP of the accelerator that answers it.");
     $fdisplay(f, "#   One entry = one transaction. It is printed once its last data beat has arrived, so an");
     $fdisplay(f, "#   entry with several beats can come after a line with a later Time. A blank line follows");
     $fdisplay(f, "#   every entry that has data or a problem.");
     $fdisplay(f, "#");
-    $fdisplay(f, "#   Link      link the transaction was seen on (list below)");
+    $fdisplay(f, "#   Link      short name of the link, the same in all lines of this file");
     $fdisplay(f, "#   Time      time in ns of the transaction: the Request (all its fields are sent in one");
     $fdisplay(f, "#             cycle, UPLI is parallel) or the first beat of a response. Write data beats");
     $fdisplay(f, "#             start in the Request's cycle and follow in the next turns of its port:");
     $fdisplay(f, "#             one per cycle with 1 port, one every 4 cycles with 4 ports.");
-    $fdisplay(f, "#   Dir       sender->receiver, e.g. AppA->TL-A");
+    $fdisplay(f, "#   Dir       seen from the originator, %s:", orig_name);
+    $fdisplay(f, "#             TX = it sends    : Request with write data, WrRsp and RdRsp credits");
+    $fdisplay(f, "#             RX = it receives : WrRsp, RdRsp, Request and write data credits");
     $fdisplay(f, "#   Type      Request    : Request + all its OrigData (write data) beats");
     $fdisplay(f, "#             WrRsp      : write response");
     $fdisplay(f, "#             RdRsp      : read response, all data beats");
@@ -164,10 +169,10 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
     $fdisplay(f, "#             BEAT ORDER, LAST EARLY, LAST MISSING, DATA ERROR, STATUS, INCOMPLETE");
     $fdisplay(f, "#   -- ...    information about the entry above, not a problem. Find them: grep -F -- '-- ' upli_*.log");
     $fdisplay(f, "#             MEM: bytes read that were never written (the completer returned its fill value)");
-    $fdisplay(f, "#   Summary   at the end of the file, one per link: counts, latency, credits, outstanding tags.");
-    $fdisplay(f, "#   Handy     grep '^A0 ' (one link)   grep -v Credit (no credit lines)   grep ' 01a ' (one tag)");
+    $fdisplay(f, "#   Summary   at the end of the file: counts, latency, credits, outstanding tags.");
+    $fdisplay(f, "#   Handy     grep -v Credit (no credit lines)   grep ' TX ' (one direction)   grep ' 01a ' (one tag)");
     $fdisplay(f, "#");
-    $fdisplay(f, "# LINKS IN THIS FILE");
+    $fdisplay(f, "# LINK IN THIS FILE");
   endfunction
 
   protected function void header();
@@ -365,7 +370,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
   protected function void print_req(ualink_upli_trace_rec r);
     string c = $sformatf("Req:%0d", get_bal(key("Req", r.port, r.pool, r.vc)));
     if (r.has_data) c = {c, $sformatf(" Dat:%0d", get_bal(key("Dat", r.port, r.pool, r.vc)))};
-    entry("Request", {orig_name, "->", comp_name}, r.start_t, r.end_t, tag_s(r.tag), r.cmd,
+    entry("Request", "TX", r.start_t, r.end_t, tag_s(r.tag), r.cmd,
           $sformatf("%015h", r.addr), $sformatf("%0d", r.bytes),
           r.has_data ? $sformatf("%0d", r.data.size()) : "-", $sformatf("%0d", r.port),
           vcp(r.pool, r.vc), c, "", r, r.notes);
@@ -427,7 +432,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
       reqs.delete(id(t.wr_rsp_port_id, tag));
     end else
       notes.push_back($sformatf("NO MATCHING REQUEST: no outstanding request with tag %03h", tag));
-    entry("WrRsp", {comp_name, "->", orig_name}, $realtime, $realtime, tag_s(tag),
+    entry("WrRsp", "RX", $realtime, $realtime, tag_s(tag),
           {status_s(t.wr_rsp_status), c}, a, b, "-", $sformatf("%0d", t.wr_rsp_port_id),
           vcp(t.wr_rsp_pool, t.wr_rsp_vc),
           $sformatf("WrRsp:%0d", get_bal(key("WrRsp", t.wr_rsp_port_id, t.wr_rsp_pool, t.wr_rsp_vc))),
@@ -496,7 +501,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
       string m = mem.take_rd_note(ualink_upli_mem_model::note_key(station, r.port, r.tag));
       if (m != "") infos.push_back(m);
     end
-    entry("RdRsp", {comp_name, "->", orig_name}, r.start_t, r.end_t, tag_s(r.tag),
+    entry("RdRsp", "RX", r.start_t, r.end_t, tag_s(r.tag),
           {status_s(r.status), c}, a, b, $sformatf("%0d", r.data.size()), $sformatf("%0d", r.port),
           vcp(r.pool, r.vc), $sformatf("RdRsp:%0d", get_bal(key("RdRsp", r.port, r.pool, r.vc))),
           lat, r, r.notes);
@@ -519,7 +524,7 @@ class ualink_upli_txn_logger extends uvm_subscriber #(ualink_upli_orignator_tran
         if (!init_done[p]) crd_init[k] = (crd_init.exists(k) ? crd_init[k] : 0) + num[p] + 1;
         n_crd_upd++;
         entry(init_done[p] ? "CreditRet" : "CreditInit",
-              to_comp ? {orig_name, "->", comp_name} : {comp_name, "->", orig_name},
+              to_comp ? "TX" : "RX",
               $realtime, $realtime, "", $sformatf("%s +%0d", chan, num[p] + 1), "", "", "",
               $sformatf("%0d", p), vcp(pool[p], vc[p]), $sformatf("%s:%0d", chan, bal[k]), "",
               null, none);

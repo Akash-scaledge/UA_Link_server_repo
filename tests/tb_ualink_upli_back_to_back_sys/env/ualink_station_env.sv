@@ -18,8 +18,7 @@ class ualink_station_env extends uvm_env;
   ualink_station_config cfg;
   bit                   tl_passthrough;
   string                label;            // device name in the logs, "A"
-  string                req_from;         // "acc00A": who sends the requests of link 0, this device
-  string                tgt_from;         // "acc00B": who sends the requests of link 1, its partner
+  string                file_label;       // device name in the log file names, "acc00A"
 
   ualink_upli_env       upli_env;
   ualink_tl_env         tl_env;
@@ -43,12 +42,12 @@ class ualink_station_env extends uvm_env;
     super.new(name, parent);
   endfunction
 
-  function ualink_upli_txn_logger make_trace(string inst, string link, string orig, string comp, string from);
+  function ualink_upli_txn_logger make_trace(string inst, string link, string orig, string comp, string roles);
     make_trace           = ualink_upli_txn_logger::type_id::create(inst, this);
     make_trace.link_name = link;
     make_trace.orig_name = orig;
     make_trace.comp_name = comp;
-    make_trace.file_name = $sformatf("upli_from_%s_s%0d.log", from, cfg.id);
+    make_trace.file_name = $sformatf("upli_%s_s%0d_%s.log", file_label, cfg.id, roles);
     make_trace.station   = cfg.id;
   endfunction
 
@@ -82,8 +81,8 @@ class ualink_station_env extends uvm_env;
       end
     end
 
-    trace_app = make_trace("trace_app", {label, "0"}, {"App", label}, {"TL-", label}, req_from);
-    trace_tl  = make_trace("trace_tl",  {label, "1"}, {"TL-", label}, {"App", label}, tgt_from);
+    trace_app = make_trace("trace_app", {label, "0"}, {"App", label}, {"TL-", label}, "origAPP_compTL");
+    trace_tl  = make_trace("trace_tl",  {label, "1"}, {"TL-", label}, {"App", label}, "origTL_compAPP");
     tdm_app   = make_tdm("tdm_app", {label, "0"}, cfg.app_cfg.upli_vif.get_orignator_if(0));
     tdm_tl    = make_tdm("tdm_tl",  {label, "1"}, cfg.app_cfg.upli_vif.get_orignator_if(1));
   endfunction

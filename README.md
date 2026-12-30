@@ -355,20 +355,20 @@ It is always on: no plusarg or make variable is needed.
 
 #### Where it is written
 
-One file per accelerator and station, in the folder `simv` runs in
-(`tests/tb_ualink_upli_back_to_back_sys/sim/`), overwritten by each run (`make clean` deletes them).
-The name holds the ID of the accelerator that sent the **requests**: `upli_from_acc<ID>_s<station>.log`.
-The responses to them are in the same file.
+One file per UPLI link, in the folder `simv` runs in (`tests/tb_ualink_upli_back_to_back_sys/sim/`),
+overwritten by each run (`make clean` deletes them). Each accelerator has two UPLI links per station, and the
+file name says which one it is: `upli_acc<ID>_s<station>_orig<APP|TL>_comp<TL|APP>.log`.
 
-| File | Links in it | What you see |
-|---|---|---|
-| `upli_from_acc00A_s0.log` | A0 (AppA → TL-A), B1 (TL-B → AppB) | requests made by accelerator **A** (ID 0x00A) on station 0, and B's responses to them |
-| `upli_from_acc00B_s0.log` | B0 (AppB → TL-B), A1 (TL-A → AppA) | requests made by accelerator **B** (ID 0x00B) on station 0, and A's responses to them |
-| `upli_from_acc00A_s1.log`, `upli_from_acc00B_s1.log` | the same links of station 1 | the same for station 1 |
+| File | Link | Originator | Completer | What you see |
+|---|---|---|---|---|
+| `upli_acc00A_s0_origAPP_compTL.log` | A0 | A's application | TL-A | requests that A makes, and the responses A gets |
+| `upli_acc00B_s0_origTL_compAPP.log` | B1 | TL-B | B's application | the same requests when they reach B, and B's answers |
+| `upli_acc00B_s0_origAPP_compTL.log` | B0 | B's application | TL-B | requests that B makes, and the responses B gets |
+| `upli_acc00A_s0_origTL_compAPP.log` | A1 | TL-A | A's application | the same requests when they reach A, and A's answers |
 
-A request is logged once per link it crosses, with the same tag: A's Read appears on **A0**, then on
-**B1**; B's RdRsp appears on **B1**, then on **A0**. Each file starts with a HOW TO READ block and
-the list of links in it, then the column header.
+Station 1 has the same four files with `s1`. A request is in two files, with the same tag: A's Read is in
+`acc00A..origAPP_compTL`, then in `acc00B..origTL_compAPP`; its RdRsp is in the second one first. Each file
+starts with a HOW TO READ block, then the column header.
 
 #### Layout
 
@@ -378,24 +378,24 @@ line) and are followed by a blank line.
 Example (values made up):
 
 ```
-Link        Time(ns) Dir         Type        Tag  Cmd/Status        Address         Bytes Beats P VC   CrdLeft           Lat(ns)  Data (hex)
+Link        Time(ns) Dir Type        Tag  Cmd/Status        Address         Bytes Beats P VC   CrdLeft           Lat(ns)  Data (hex)
 ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-A0           150.000 TL-A->AppA  CreditInit       Req +2                                        0 pool Req:2
-A0           150.000 TL-A->AppA  CreditInit       Dat +2                                        0 pool Dat:2
-A0           200.000 AppA->TL-A  Request     01a  READ              000000000001000    64     - 0 pool Req:1
-A0           210.000 AppA->TL-A  Request     01b  WRITE             000000000002000   128     2 0 pool Req:0 Dat:0                (D0) 03020100 07060504 0b0a0908 0f0e0d0c  be=ffff
-                                                                                                                                       13121110 17161514 1b1a1918 1f1e1d1c  be=ffff
-                                                                                                                                       23222120 27262524 2b2a2928 2f2e2d2c  be=ffff
-                                                                                                                                       33323130 37363534 3b3a3938 3f3e3d3c  be=ffff
-                                                                                                                                  (D1) 43424140 47464544 4b4a4948 4f4e4d4c  be=ffff
-                                                                                                                                       ...  (3 more rows)
+A0           150.000 RX  CreditInit       Req +2                                        0 pool Req:2
+A0           150.000 RX  CreditInit       Dat +2                                        0 pool Dat:2
+A0           200.000 TX  Request     01a  READ              000000000001000    64     - 0 pool Req:1
+A0           210.000 TX  Request     01b  WRITE             000000000002000   128     2 0 pool Req:0 Dat:0                (D0) 03020100 07060504 0b0a0908 0f0e0d0c  be=ffff
+                                                                                                                               13121110 17161514 1b1a1918 1f1e1d1c  be=ffff
+                                                                                                                               23222120 27262524 2b2a2928 2f2e2d2c  be=ffff
+                                                                                                                               33323130 37363534 3b3a3938 3f3e3d3c  be=ffff
+                                                                                                                          (D1) 43424140 47464544 4b4a4948 4f4e4d4c  be=ffff
+                                                                                                                               ...  (3 more rows)
 
-A0           230.000 TL-A->AppA  CreditRet        Req +1                                        0 pool Req:1
-A0           320.000 TL-A->AppA  RdRsp       01a  OKAY (READ)       000000000001000    64     1 0 pool RdRsp:0           120.000  (D0) 00000000 00000000 00000000 00000000
-                                                                                                                                       ...  (3 more rows)
+A0           230.000 RX  CreditRet        Req +1                                        0 pool Req:1
+A0           320.000 RX  RdRsp       01a  OKAY (READ)       000000000001000    64     1 0 pool RdRsp:0           120.000  (D0) 00000000 00000000 00000000 00000000
+                                                                                                                               ...  (3 more rows)
 
-A0           330.000 AppA->TL-A  CreditRet        RdRsp +1                                      0 pool RdRsp:1
-A0           400.000 TL-A->AppA  WrRsp       01b  OKAY (WRITE)      000000000002000   128     - 0 pool WrRsp:0           190.000
+A0           330.000 TX  CreditRet        RdRsp +1                                      0 pool RdRsp:1
+A0           400.000 RX  WrRsp       01b  OKAY (WRITE)      000000000002000   128     - 0 pool WrRsp:0           190.000
 ```
 
 #### Columns
@@ -404,7 +404,7 @@ A0           400.000 TL-A->AppA  WrRsp       01b  OKAY (WRITE)      000000000002
 |---|---|
 | `Link` | link the transaction was seen on: `A0`, `A1`, `B0`, `B1` (table above) |
 | `Time(ns)` | time of the transaction in ns: the cycle of the Request (UPLI is parallel, so all request fields are sent in one cycle) or of the first beat of a response. Write data starts in the Request's cycle and follows in the next turns of its port: one beat every 4 cycles with 4 ports |
-| `Dir` | sender → receiver: `AppA`, `AppB` = application agents, `TL-A`, `TL-B` = transaction layers |
+| `Dir` | seen from the originator of the link: `TX` = it sends (Request with write data, WrRsp and RdRsp credits), `RX` = it receives (WrRsp, RdRsp, Request and write data credits) |
 | `Type` | `Request` = Request plus all its OrigData (write data) beats; `WrRsp` = write response; `RdRsp` = read response with all its data beats; `CreditInit` = initial credits (sent before `*CreditInitDone`); `CreditRet` = credits given back after the receiver took a beat |
 | `Tag` | request tag, hex. A response carries the tag of its request |
 | `Cmd/Status` | Request: command (`READ`, `WRITE`, `WRITE_FULL`, `WRITE_MESSAGE`, `ATOMIC_RETURN`, `ATOMIC_NO_RETURN`, else `CMD_0x..`). WrRsp / RdRsp: status (`OKAY`, else `ERR_0x..`) and, in brackets, the command of the request it answers. Credit lines: which credits and how many, e.g. `Req +1` |
@@ -460,8 +460,8 @@ has outstanding requests or problems, the main sim log also gets a `UPLI_TRACE` 
 #### Useful commands
 
 ```bash
-grep '^A0 ' upli_from_acc00A_s0.log     # one link
-grep -v Credit upli_from_acc00A_s0.log  # traffic only, no credit lines
+grep ' TX ' upli_acc00A_s0_origAPP_compTL.log     # what A's application sends
+grep -v Credit upli_acc00A_s0_origAPP_compTL.log  # traffic only, no credit lines
 grep ' 01a ' upli_*.log                 # follow tag 0x01a through every hop
 grep -F '**' upli_*.log                 # every problem
 grep -A20 'Summary' upli_*.log          # the summaries
@@ -944,7 +944,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Credit return after a beat is received | Done (`upli_credit_return_test`, `upli_credit_init_test`) — same port, same Pool bit and VC as the beat (also for Pool credits), up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
 | Completer memory model (write then read back) | Done (`upli_mem_wr_rd_test`) — byte-addressed, per accelerator, `cfg.mem`; atomics do not change memory yet <!-- [mem-model] --> |
 | Write/read data integrity scoreboard, tag / one-response checks | Done (`upli_sb_rand_test`; also active in every other test) — reference memory, RdRsp checked on the target and requester links, forwarding check, end-of-test memory compare <!-- [upli-sb] --> |
-| Transaction log | Done — always written: `sim/upli_from_acc<ID>_s<station>.log` (see section 4) |
+| Transaction log | Done — always written: `sim/upli_acc<ID>_s<station>_orig<APP\|TL>_comp<TL\|APP>.log` (see section 4) |
 | DL Flit log | Done — always written: `sim/dl_from_acc<ID>_s<station>p<port>.log` (see section 4) <!-- [dl-log] --> |
 | TL TX flits → TL RX decode between A and B | Done (`ualink_tl_flit_test`, `ualink_tl_bidir_rand_test`) — uncompressed fields <!-- [tl-flit] --> |
 | TL flow control | Done (`ualink_tl_flow_control_test`) — Pool and VC credits; no Shared Data Buffer mode |

@@ -11,8 +11,7 @@ class ualink_device_env extends uvm_env;
   // Set by ualink_upli_basic_env
   ualink_device_config cfg;
   bit                  tl_passthrough;
-  string               req_from;           // see ualink_station_env
-  string               tgt_from;
+  string               file_label;         // see ualink_station_env
 
   ualink_station_env   stn[];
 
@@ -28,8 +27,7 @@ class ualink_device_env extends uvm_env;
       stn[s].cfg            = cfg.station_cfg[s];
       stn[s].tl_passthrough = tl_passthrough;
       stn[s].label          = cfg.label();
-      stn[s].req_from       = req_from;
-      stn[s].tgt_from       = tgt_from;
+      stn[s].file_label     = file_label;
     end
   endfunction
 

@@ -139,7 +139,7 @@ RUN_OPTS := \
 # Targets
 ###############################################################################
 # [upli-trace] SIM_ARGS="..." passes extra plusargs to simv
-#              (the transaction logs upli_from_acc<ID>_s<station>.log are always written)
+#              (the transaction logs upli_acc<ID>_s<station>_orig*_comp*.log are always written)
 RUN_OPTS += $(SIM_ARGS)
 
 all: check clean comp run

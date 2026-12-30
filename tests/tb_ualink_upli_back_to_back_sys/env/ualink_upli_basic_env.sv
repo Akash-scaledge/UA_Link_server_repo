@@ -91,9 +91,7 @@ function void ualink_upli_basic_env::build_phase(uvm_phase phase);
     acc[a]                = ualink_device_env::type_id::create($sformatf("acc_%0d", a), this);
     acc[a].cfg            = sys_cfg.acc_cfg[a];
     acc[a].tl_passthrough = tl_passthrough;
-    // The log of a request has the name of its sender, upli_from_acc00A_s0.log
-    acc[a].req_from       = sys_cfg.acc_cfg[a].file_label();
-    acc[a].tgt_from       = sys_cfg.acc_cfg[sys_cfg.direct_partner(a)].file_label();
+    acc[a].file_label     = sys_cfg.acc_cfg[a].file_label();
     make_scoreboards(a);
   end
   if (!tl_passthrough)
