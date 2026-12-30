@@ -6,4 +6,7 @@
 `include "ualink_upli_orignator_transaction.sv"
 `include "ualink_upli_completer_transaction.sv"
 `include "ualink_upli_common.sv"
+`include "ualink_err_trigger.sv"       // [callback] used by the injectors of all layers
+`include "ualink_upli_callback.sv"
+`include "ualink_upli_err_injector.sv"
 

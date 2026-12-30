@@ -1,6 +1,11 @@
 `ifndef UALINK_DL_ENV_SV
 `define UALINK_DL_ENV_SV
 
+`uvm_analysis_imp_decl(_dl_cb_send)
+`uvm_analysis_imp_decl(_dl_cb_receive)
+`uvm_analysis_imp_decl(_dl_cb_deliver)
+`uvm_analysis_imp_decl(_dl_cb_status)
+
 // ----------------------------------------------------------------------------
 // ualink_dl_env : one reusable Data Link endpoint
 //
@@ -25,6 +30,7 @@
 class ualink_dl_env extends uvm_env;
 
   `uvm_component_utils(ualink_dl_env)
+  `uvm_register_cb(ualink_dl_env, ualink_dl_callback)
 
   ualink_dl_config cfg;
 
@@ -50,6 +56,13 @@ class ualink_dl_env extends uvm_env;
   ualink_dl_llr_checker  llr_checker;  // takes the place of tx_checker
   ualink_dl_slot_info    slot_info;    // may be replaced before connect_phase by a PL or a model
 
+  // The flits pass through these on their way from and to the ports, for the callbacks
+  protected uvm_analysis_imp_dl_cb_send    #(ualink_dl_flit,        ualink_dl_env) m_send_imp;
+  protected uvm_analysis_imp_dl_cb_receive #(ualink_dl_flit,        ualink_dl_env) m_receive_imp;
+  protected uvm_analysis_imp_dl_cb_deliver #(ualink_dl_tl_flit,     ualink_dl_env) m_deliver_imp;
+  protected uvm_analysis_imp_dl_cb_status  #(ualink_dl_link_status, ualink_dl_env) m_status_imp;
+  protected uvm_analysis_port              #(ualink_dl_flit)                       m_receive_ap;
+
   function new(string name = "ualink_dl_env", uvm_component parent = null);
     super.new(name, parent);
     tl_tx_export   = new("tl_tx_export", this);
@@ -58,6 +71,43 @@ class ualink_dl_env extends uvm_env;
     dl_rx_export   = new("dl_rx_export", this);
     link_status_ap = new("link_status_ap", this);
     tl_put_export  = new("tl_put_export", this);
+    m_send_imp     = new("m_send_imp", this);
+    m_receive_imp  = new("m_receive_imp", this);
+    m_deliver_imp  = new("m_deliver_imp", this);
+    m_status_imp   = new("m_status_imp", this);
+    m_receive_ap   = new("m_receive_ap", this);
+  endfunction
+
+  // --------------------------------------------------------------------------
+  // Callbacks, see ualink_dl_callback. They get a copy, because the checkers and
+  // recorders of the same flit keep the object.
+  // --------------------------------------------------------------------------
+  virtual function void write_dl_cb_send(ualink_dl_flit t);
+    ualink_dl_flit flit;
+    bit            drop;
+    if (!$cast(flit, t.clone())) `uvm_fatal("DL_ENV", "clone failed")
+    `uvm_do_callbacks(ualink_dl_env, ualink_dl_callback, pre_send_flit(this, flit, drop))
+    if (!drop) dl_tx_ap.write(flit);
+  endfunction
+
+  virtual function void write_dl_cb_receive(ualink_dl_flit t);
+    ualink_dl_flit flit;
+    bit            drop;
+    if (!$cast(flit, t.clone())) `uvm_fatal("DL_ENV", "clone failed")
+    `uvm_do_callbacks(ualink_dl_env, ualink_dl_callback, pre_receive_flit(this, flit, drop))
+    if (!drop) m_receive_ap.write(flit);
+  endfunction
+
+  virtual function void write_dl_cb_deliver(ualink_dl_tl_flit t);
+    ualink_dl_tl_flit flit;
+    bit               drop;
+    if (!$cast(flit, t.clone())) `uvm_fatal("DL_ENV", "clone failed")
+    `uvm_do_callbacks(ualink_dl_env, ualink_dl_callback, pre_deliver_tl_flit(this, flit, drop))
+    if (!drop) tl_rx_ap.write(flit);
+  endfunction
+
+  virtual function void write_dl_cb_status(ualink_dl_link_status t);
+    `uvm_do_callbacks(ualink_dl_env, ualink_dl_callback, link_changed(this, t))
   endfunction
 
   virtual function void build_phase(uvm_phase phase);
@@ -95,9 +145,10 @@ class ualink_dl_env extends uvm_env;
   virtual function void connect_phase(uvm_phase phase);
     super.connect_phase(phase);
     tl_tx_export.connect(tx_agent.tl_export);
-    tx_agent.dl_ap.connect(dl_tx_ap);
-    dl_rx_export.connect(rx_agent.dl_export);
-    rx_agent.tl_ap.connect(tl_rx_ap);
+    tx_agent.dl_ap.connect(m_send_imp);               // -> dl_tx_ap
+    dl_rx_export.connect(m_receive_imp);              // -> m_receive_ap
+    m_receive_ap.connect(rx_agent.dl_export);
+    rx_agent.tl_ap.connect(m_deliver_imp);            // -> tl_rx_ap
     if (tx_checker != null) begin
       tx_agent.accepted_ap.connect(tx_checker.tl_imp);
       tx_agent.dl_ap.connect(tx_checker.dl_imp);
@@ -109,6 +160,7 @@ class ualink_dl_env extends uvm_env;
     if (cfg.llr_enable) begin
       rs_ind_export.connect(rx_agent.rs_export);
       slot_engine.status_ap.connect(link_status_ap);
+      slot_engine.status_ap.connect(m_status_imp);
       slot_engine.tx_agent     = tx_agent;
       slot_engine.rx_agent     = rx_agent;
       slot_engine.link_state   = link_state;
@@ -123,7 +175,7 @@ class ualink_dl_env extends uvm_env;
         llr_checker.cfg = cfg;
         tx_agent.accepted_ap.connect(llr_checker.tl_imp);
         tx_agent.dl_ap.connect(llr_checker.dl_imp);
-        dl_rx_export.connect(llr_checker.rx_imp);
+        m_receive_ap.connect(llr_checker.rx_imp);
       end
     end
   endfunction
@@ -244,5 +296,7 @@ class ualink_dl_env extends uvm_env;
   endfunction
 
 endclass: ualink_dl_env
+
+typedef uvm_callbacks #(ualink_dl_env, ualink_dl_callback) ualink_dl_cbs;
 
 `endif // UALINK_DL_ENV_SV

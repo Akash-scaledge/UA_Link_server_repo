@@ -99,7 +99,32 @@ class ualink_upli_completer_active_common #(
   extern virtual task drive_req_credit_bus(bit [3:0] vld, bit [3:0] pool, bit [1:0] vc[4], bit [1:0] num[4]);
   extern virtual task drive_orig_data_credit_bus(bit [3:0] vld, bit [3:0] pool, bit [1:0] vc[4], bit [1:0] num[4]);
 
+  // [callback]
+  extern virtual function void cb_parity(upli_parity_e sig, ref bit invert);
+  extern virtual function void cb_credit(upli_credit_ch_e ch, ref bit [3:0] vld, ref bit [3:0] pool,
+                                         ref bit [1:0] vc[4], ref bit [1:0] num[4]);
+
 endclass: ualink_upli_completer_active_common
+
+// ==================================================================
+function void ualink_upli_completer_active_common::cb_parity(upli_parity_e sig, ref bit invert);
+  driver.cb_pre_parity(sig, invert);
+endfunction: cb_parity
+
+// ==================================================================
+function void ualink_upli_completer_active_common::cb_credit(upli_credit_ch_e ch, ref bit [3:0] vld, ref bit [3:0] pool,
+                                                              ref bit [1:0] vc[4], ref bit [1:0] num[4]);
+  ualink_upli_credit_beat credit = new();
+  credit.vld  = vld;
+  credit.pool = pool;
+  credit.vc   = vc;
+  credit.num  = num;
+  driver.cb_pre_credit(ch, credit);
+  vld  = credit.vld;
+  pool = credit.pool;
+  vc   = credit.vc;
+  num  = credit.num;
+endfunction: cb_credit
 
 // ==================================================================
 function ualink_upli_completer_active_common::new (ualink_upli_config cfg, uvm_report_object reporter);
@@ -171,6 +196,7 @@ function ualink_upli_completer_active_common::drive_xact(ualink_upli_transaction
   // [p2p] responses handed in by a sequence (e.g. a TL forwarding its peer's response)
   ualink_upli_completer_transaction t;
   if (!$cast(t, xact)) return 0;
+  if (!driver.cb_pre_queue(t)) return 1;   // [callback]
   if (t.wr_rsp_vld) wr_rsp_q.push_back(t);
   if (t.rd_rsp_vld) rd_rsp_q.push_back(t);
   return 1;
@@ -194,6 +220,7 @@ task ualink_upli_completer_active_common::drive_wr_rsp_channel();
                             wr_rsp_q[0].wr_rsp_pool, beat_pool);   // [spec-fix]
     if (go) begin
       r = wr_rsp_q.pop_front();
+      driver.cb_pre_drive(r);   // [callback]
       `COMP_DRV_CB.wr_rsp_port_id         <= r.wr_rsp_port_id;
       `COMP_DRV_CB.wr_rsp_auth_tag        <= cfg.auth_active ? r.wr_rsp_auth_tag : '0;   // [spec-fix]
       `COMP_DRV_CB.wr_rsp_src_phys_acc_id <= r.wr_rsp_src_phys_acc_id;
@@ -211,6 +238,7 @@ task ualink_upli_completer_active_common::drive_wr_rsp_channel();
       `COMP_DRV_CB.wr_rsp_vld             <= 1'b0;
       `COMP_DRV_CB.wr_rsp_auth_tag        <= '0;     // [spec-fix]
       `COMP_DRV_CB.wr_rsp_vld_parity      <= 1'b0;   // [parity]
+      driver.cb_post_drive(r);   // [callback]
       `uvm_info("UPLI_COMP_TX", $sformatf("%s drove WrRsp Tag=0x%0h Status=%0d",
                 driver.get_full_name(), r.wr_rsp_tag, r.wr_rsp_status), UVM_LOW)
     end
@@ -233,6 +261,7 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
   bit [`UPLI_MAX_RD_RSP_NUM_BEATS_WIDTH-1:0]   num_beats;
   bit [`UPLI_MAX_RD_RSP_OFFSET_WIDTH-1:0]      offset;
   bit last, err;
+  ualink_upli_data_beat beat;   // [callback]
   wait (is_orig_if_handshake_done && is_comp_if_handshake_done);
   forever begin
     if (drop_mode) rd_rsp_q.delete();   // [parity] Drop Mode: nothing more is sent
@@ -245,6 +274,7 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
                             rd_rsp_q[0].rd_rsp_pool, beat_pool);   // [spec-fix]
     if (go) begin
       r  = rd_rsp_q.pop_front();
+      driver.cb_pre_drive(r);   // [callback]
       nb = r.rd_rsp_data.size();
       for (int b = 0; b < nb; b++) begin
         data      = r.rd_rsp_data[b];
@@ -252,6 +282,19 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
         offset    = b;
         last      = (b == nb-1);
         err       = (r.rd_rsp_data_beat_err != 0) ? r.rd_rsp_data_beat_err[offset] : r.rd_rsp_data_error;   // [parity]
+        beat = new();   // [callback]
+        beat.is_rd_rsp  = 1;
+        beat.index      = b;
+        beat.data       = data;
+        beat.byte_en    = '1;
+        beat.offset     = offset;
+        beat.last       = last;
+        beat.data_error = err;
+        driver.cb_pre_data_beat(r, beat);
+        data   = beat.data;
+        offset = beat.offset;
+        last   = beat.last;
+        err    = beat.data_error;
         `COMP_DRV_CB.rd_rsp_port_id         <= r.rd_rsp_port_id;
         `COMP_DRV_CB.rd_rsp_auth_tag        <= cfg.auth_active ? r.rd_rsp_auth_tag : '0;   // [spec-fix]
         `COMP_DRV_CB.rd_rsp_src_phys_acc_id <= r.rd_rsp_src_phys_acc_id;
@@ -264,7 +307,7 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
         `COMP_DRV_CB.rd_rsp_last            <= last;
         `COMP_DRV_CB.rd_rsp_data_error      <= err;
         `COMP_DRV_CB.rd_rsp_vc              <= r.rd_rsp_vc;
-        `COMP_DRV_CB.rd_rsp_pool            <= beat_pool[offset];   // [spec-fix]
+        `COMP_DRV_CB.rd_rsp_pool            <= beat_pool[b];   // [spec-fix]
         `COMP_DRV_CB.rd_rsp_vld             <= 1'b1;
         // [parity] good parity on all 64 bytes, also on poisoned or unread ones
         for (int i = 0; i < `UPLI_MAX_RD_RSP_DATA_PARITY_WIDTH; i++) data_par[i] = ^data[64*i +: 64];
@@ -280,6 +323,7 @@ task ualink_upli_completer_active_common::drive_rd_rsp_channel();
       `COMP_DRV_CB.rd_rsp_auth_tag <= '0;          // [spec-fix]
       `COMP_DRV_CB.rd_rsp_vld_parity <= 1'b0;   // [parity]
       `COMP_DRV_CB.rd_rsp_last <= 1'b0;
+      driver.cb_post_drive(r);   // [callback]
       `uvm_info("UPLI_COMP_TX", $sformatf("%s drove RdRsp Tag=0x%0h with %0d data beat(s)",
                 driver.get_full_name(), r.rd_rsp_tag, nb), UVM_LOW)
     end
@@ -491,6 +535,7 @@ task ualink_upli_completer_active_common::collect_requests();
       if (rx_drop()) continue;   // [parity] the unfinished Write is discarded
       `uvm_info("UPLI_COMP_RX", $sformatf("%s received Req Cmd=0x%0h Tag=0x%0h Addr=0x%0h with %0d OrigData beat(s)",
                 driver.get_full_name(), t.req_cmd, t.req_tag, t.req_addr, t.orig_data.size()), UVM_LOW)
+      if (!driver.cb_post_receive(t)) continue;   // [callback]
       driver.req_out_ap.write(t);
       if (cfg.auto_response) make_response(t);
     end
@@ -527,7 +572,7 @@ function void ualink_upli_completer_active_common::make_response(ualink_upli_com
     r.rd_rsp_pool            = t.req_pool;   // [spec-fix]
     if (t.is_write_message_cmd()) begin      // [spec-fix] no memory behind a message
       r.rd_rsp_data = new[nbeats];
-      rd_rsp_q.push_back(r);
+      if (driver.cb_pre_queue(r)) rd_rsp_q.push_back(r);   // [callback]
       return;
     end
     n_unw = cfg.mem.read_req(64'(t.req_addr), nbytes, nbeats, r.rd_rsp_data, first_unw);
@@ -540,7 +585,7 @@ function void ualink_upli_completer_active_common::make_response(ualink_upli_com
       cfg.mem.put_rd_note(int'(t.req_tag), note);
       `uvm_info("UPLI_MEM", $sformatf("%s Tag=0x%0h %s", driver.get_full_name(), t.req_tag, note), UVM_LOW)
     end
-    rd_rsp_q.push_back(r);
+    if (driver.cb_pre_queue(r)) rd_rsp_q.push_back(r);   // [callback]
   end
   else begin
     if (t.req_cmd inside {6'h28, 6'h29}) begin   // Write, WriteFull
@@ -556,7 +601,7 @@ function void ualink_upli_completer_active_common::make_response(ualink_upli_com
     r.wr_rsp_status          = '0;
     r.wr_rsp_vc              = t.req_vc;
     r.wr_rsp_pool            = t.req_pool;   // [spec-fix]
-    wr_rsp_q.push_back(r);
+    if (driver.cb_pre_queue(r)) wr_rsp_q.push_back(r);   // [callback]
   end
 endfunction: make_response
 
@@ -581,6 +626,7 @@ endtask: track_consumed_credits
 // ==================================================================
 // [parity] One cycle of the req credit bus, all four ports, with its parity.
 task ualink_upli_completer_active_common::drive_req_credit_bus(bit [3:0] vld, bit [3:0] pool, bit [1:0] vc[4], bit [1:0] num[4]);
+  if (vld != 0) cb_credit(UPLI_CREDIT_REQ, vld, pool, vc, num);   // [callback]
   `COMP_DRV_CB.req_credit_vld        <= vld;
   `COMP_DRV_CB.req_credit_pool       <= pool;
   `COMP_DRV_CB.req_credit_port0_vc   <= vc[0];
@@ -599,6 +645,7 @@ endtask: drive_req_credit_bus
 // ==================================================================
 // [parity] One cycle of the orig_data credit bus, all four ports, with its parity.
 task ualink_upli_completer_active_common::drive_orig_data_credit_bus(bit [3:0] vld, bit [3:0] pool, bit [1:0] vc[4], bit [1:0] num[4]);
+  if (vld != 0) cb_credit(UPLI_CREDIT_ORIG_DATA, vld, pool, vc, num);   // [callback]
   `COMP_DRV_CB.orig_data_credit_vld        <= vld;
   `COMP_DRV_CB.orig_data_credit_pool       <= pool;
   `COMP_DRV_CB.orig_data_credit_port0_vc   <= vc[0];

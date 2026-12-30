@@ -4,6 +4,7 @@
 class ualink_upli_completer_monitor extends uvm_monitor;
 
   `uvm_component_utils(ualink_upli_completer_monitor)
+  `uvm_register_cb(ualink_upli_completer_monitor, ualink_upli_callback)
 
   // Virtual interface
   virtual ualink_upli_completer_interface vif;
@@ -17,7 +18,16 @@ class ualink_upli_completer_monitor extends uvm_monitor;
   extern virtual function void build_phase(uvm_phase phase);
   extern virtual task run_phase(uvm_phase phase);
   extern virtual function set_common(ualink_upli_completer_monitor_common common);
+
+  // [callback] every item goes to the analysis port through this function
+  virtual function void publish(ualink_upli_completer_transaction t);
+    `uvm_do_callbacks(ualink_upli_completer_monitor, ualink_upli_callback, post_monitor(this, t))
+    comp_mon_ap.write(t);
+  endfunction
+
 endclass: ualink_upli_completer_monitor
+
+typedef uvm_callbacks #(ualink_upli_completer_monitor, ualink_upli_callback) ualink_upli_comp_mon_cbs;
 
 function ualink_upli_completer_monitor::new(string name = "ualink_upli_completer_monitor", uvm_component parent = null);
   super.new(name, parent);

@@ -4,6 +4,7 @@
 class ualink_upli_originator_driver extends uvm_driver #(ualink_upli_orignator_transaction);
 
   `uvm_component_utils(ualink_upli_originator_driver)
+  `uvm_register_cb(ualink_upli_originator_driver, ualink_upli_callback)
 
   // Virtual interface handle
   virtual ualink_upli_orignator_interface vif;
@@ -17,7 +18,42 @@ class ualink_upli_originator_driver extends uvm_driver #(ualink_upli_orignator_t
   extern virtual task run_phase(uvm_phase phase);
   extern virtual function set_common(ualink_upli_orignator_active_common common);
 
+  // [callback] called by the active common; see ualink_upli_callback. Return 0 = drop.
+  virtual function bit cb_pre_queue(ualink_upli_transaction xact);
+    bit drop;
+    `uvm_do_callbacks(ualink_upli_originator_driver, ualink_upli_callback, pre_queue(this, xact, drop))
+    return !drop;
+  endfunction
+
+  virtual function void cb_pre_drive(ualink_upli_transaction xact);
+    `uvm_do_callbacks(ualink_upli_originator_driver, ualink_upli_callback, pre_drive(this, xact))
+  endfunction
+
+  virtual function void cb_pre_data_beat(ualink_upli_transaction xact, ualink_upli_data_beat beat);
+    `uvm_do_callbacks(ualink_upli_originator_driver, ualink_upli_callback, pre_data_beat(this, xact, beat))
+  endfunction
+
+  virtual function void cb_pre_parity(upli_parity_e sig, ref bit invert);
+    `uvm_do_callbacks(ualink_upli_originator_driver, ualink_upli_callback, pre_parity(this, sig, invert))
+  endfunction
+
+  virtual function void cb_pre_credit(upli_credit_ch_e ch, ualink_upli_credit_beat credit);
+    `uvm_do_callbacks(ualink_upli_originator_driver, ualink_upli_callback, pre_credit(this, ch, credit))
+  endfunction
+
+  virtual function void cb_post_drive(ualink_upli_transaction xact);
+    `uvm_do_callbacks(ualink_upli_originator_driver, ualink_upli_callback, post_drive(this, xact))
+  endfunction
+
+  virtual function bit cb_post_receive(ualink_upli_transaction xact);
+    bit drop;
+    `uvm_do_callbacks(ualink_upli_originator_driver, ualink_upli_callback, post_receive(this, xact, drop))
+    return !drop;
+  endfunction
+
 endclass: ualink_upli_originator_driver
+
+typedef uvm_callbacks #(ualink_upli_originator_driver, ualink_upli_callback) ualink_upli_orig_drv_cbs;
 
 function ualink_upli_originator_driver::new(string name = "ualink_upli_originator_driver", uvm_component parent = null);
   super.new(name, parent);

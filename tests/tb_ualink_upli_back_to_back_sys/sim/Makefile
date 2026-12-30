@@ -217,6 +217,12 @@ OTHER_TESTS := \
 # they get no random CRC errors. upli_parity_test runs with one corrupted DL Flit.
 DL_ERROR_TESTS := $(filter-out upli_credit_stall_test upli_parity_test upli_parity_drop_test,$(DL_TESTS))
 
+# Error injection, one error per run, chosen by +INJ=<name>. See test/ualink_err_inj_tests.sv.
+UPLI_INJ := PARITY POISON RD_POISON DATA_BIT RD_DATA_BIT BAD_OFFSET NO_LAST BAD_STATUS BAD_TAG \
+            DROP LOSE_CREDIT EXTRA_CREDIT
+TL_INJ   := FLIT_BIT DROP_FLIT BAD_FTYPE BAD_CMD DROP_PACKET POISON DATA_BIT BAD_STATUS BAD_TAG LOSE_CREDITS
+DL_INJ   := CRC DROP BAD_SEQ BAD_OP TL_FLIT_BIT
+
 # try <name> <test> <text the log must have> <plusargs>
 define TRY
 	failed=0; runs=0; \
@@ -247,6 +253,14 @@ regress_dl_err: comp
 		try one $$test "DL replay: 1 DL Flits corrupted, 1 replays" +DL_CORRUPT_FLIT=5; done; \
 	$(RESULT)
 
+# One error from the injector of each layer: detected, or repaired by the DL
+regress_inj: comp
+	@$(TRY); \
+	for e in $(UPLI_INJ); do try $$e upli_err_inj_test      "INJ=$$e: injected once" +INJ=$$e; done; \
+	for e in $(TL_INJ);   do try $$e ualink_tl_err_inj_test "INJ=$$e: injected once" +INJ=$$e; done; \
+	for e in $(DL_INJ);   do try $$e ualink_dl_err_inj_test "INJ=$$e: injected once" +INJ=$$e; done; \
+	$(RESULT)
+
 ###############################################################################
 # Clean
 ###############################################################################
@@ -267,6 +281,7 @@ help:
 	@echo "  make vcd           Run with VCD"
 	@echo "  make regress         Run all tests, through the DL"
 	@echo "  make regress_dl_err  Run with CRC errors on the link (DL replay)"
+	@echo "  make regress_inj     Inject every kind of UPLI, TL and DL error, one per run"
 	@echo "  make clean         Cleanup"
 	@echo ""
 	@echo "Variables:"
