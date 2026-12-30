@@ -44,6 +44,9 @@ class ualink_upli_basic_env extends uvm_env;
   uvm_analysis_imp_dl_b2a #(ualink_dl_tl_flit, ualink_upli_basic_env) dl_b2a_imp;  // from dl_a
   protected bit        m_drain_done;
 
+  // [dl-log] text log of every DL Flit, one per direction: dl_A2B.log, dl_B2A.log
+  ualink_dl_flit_logger dl_log_a2b, dl_log_b2a;
+
   // [upli-trace] transaction log: one logger per link, each fed by the
   //              originator-side monitor, which sees all 8 channels of the link
   ualink_upli_txn_logger  trace_a0, trace_a1, trace_b0, trace_b1;
@@ -59,6 +62,14 @@ class ualink_upli_basic_env extends uvm_env;
     make_trace.orig_name = orig;
     make_trace.comp_name = comp;
     make_trace.file_name = fname;
+  endfunction
+  // [dl-log]
+  function ualink_dl_flit_logger make_dl_log(string inst, string snd, string rcv, string fname);
+    make_dl_log = ualink_dl_flit_logger::type_id::create(inst, this);
+    make_dl_log.snd_name     = snd;
+    make_dl_log.rcv_name     = rcv;
+    make_dl_log.file_name    = fname;
+    make_dl_log.flit_time_ps = UALINK_DL_TICKS_PER_FLIT * dl_cfg.tick_ps;
   endfunction
   extern virtual function void connect_phase(uvm_phase phase);
   extern virtual task run_phase(uvm_phase phase);
@@ -173,6 +184,10 @@ function void ualink_upli_basic_env::build_dl();
   pl_b2a.corrupt_rate = rate;
   pl_a2b.delay_slots  = delay;
   pl_b2a.delay_slots  = delay;
+
+  // [dl-log]
+  dl_log_a2b = make_dl_log("dl_log_a2b", "DL-A", "DL-B", "dl_A2B.log");
+  dl_log_b2a = make_dl_log("dl_log_b2a", "DL-B", "DL-A", "dl_B2A.log");
 endfunction: build_dl
 
 // [p2p] TL-A <-> TL-B connections
@@ -242,6 +257,17 @@ function void ualink_upli_basic_env::connect_dl();
   dl_a.tl_rx_ap.connect(dl_b2a_imp);
   pl_a2b.rs_ap.connect(dl_b.rs_ind_export);
   pl_b2a.rs_ap.connect(dl_a.rs_ind_export);
+  // [dl-log]
+  dl_a.tx_agent.dl_ap.connect(dl_log_a2b.sent_imp);
+  pl_a2b.out_ap.connect(dl_log_a2b.arrived_imp);
+  dl_b.rx_agent.rx_ctrl.good_ap.connect(dl_log_a2b.accepted_imp);
+  dl_a.link_status_ap.connect(dl_log_a2b.snd_state_imp);
+  dl_b.link_status_ap.connect(dl_log_a2b.rcv_state_imp);
+  dl_b.tx_agent.dl_ap.connect(dl_log_b2a.sent_imp);
+  pl_b2a.out_ap.connect(dl_log_b2a.arrived_imp);
+  dl_a.rx_agent.rx_ctrl.good_ap.connect(dl_log_b2a.accepted_imp);
+  dl_b.link_status_ap.connect(dl_log_b2a.snd_state_imp);
+  dl_a.link_status_ap.connect(dl_log_b2a.rcv_state_imp);
 endfunction: connect_dl
 
 // [dl] FLITs that come out of the DL. The link gives them to the TL, one per clock.
@@ -280,6 +306,8 @@ task ualink_upli_basic_env::restart_dl_on_reset();
     dl_b.reinit();
     pl_a2b.restart();
     pl_b2a.restart();
+    dl_log_a2b.restart();     // [dl-log]
+    dl_log_b2a.restart();
   end
 endtask: restart_dl_on_reset
 

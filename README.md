@@ -448,6 +448,54 @@ creates four of them (`trace_a0`, `trace_a1`, `trace_b0`, `trace_b1`) and connec
 originator monitor (`orig_monitor.orig_mon_ap`), which samples all eight channels of the link.
 No driver or monitor behaviour changes.
 
+### DL Flit log <!-- [dl-log] -->
+
+Every run also writes a text log of all DL Flits, next to the transaction log. It is always on and
+always complete: every flit, NOP Flits too, with its payload. There is no switch.
+
+| File | What you see |
+|---|---|
+| `dl_A2B.log` | the DL Flits from DL-A to DL-B, and the link state of both ends |
+| `dl_B2A.log` | the DL Flits from DL-B to DL-A, and the link state of both ends |
+
+The columns follow a PCIe link log. One entry per 640-byte DL Flit, in the order of sending: start and end
+time, `Payload` / `Replay` / `NOP`, full sequence number, header (`Explicit`, `Ack`, `ReplayReq`) with
+its number, the raw headers in row `(H)`, the payload in rows `(D)` with 4 dwords each, the CRC, and
+the status (`ACCEPTED`, `OK`, `CRC ERROR`, `DROPPED`, `LOST`). The TL Flit numbers are the `FLIT`
+numbers of `tl_A2B.log` / `tl_B2A.log`. Each file starts with a HOW TO READ block and ends with a
+summary. Example, a CRC error and its replay:
+
+```
+              Start           End             Seq            Ack/                          Flit Header, Segment Headers 0-4 (H)
+Dir        Time(ns)      Time(ns)  Type       Num  Header     Req  TL Flits    Seg Idx     Data (D)       (all values in hex)   CRC         Status
+------------------------------------------------------------------------------------------------------------------------------------------------------
+A->B        550.400       566.400  NOP          4  Ack          5                      (H) 402c00   00 00 00 00 00              0x8a6e7fe3  OK
+A->B        556.800       572.800  Payload      5  Ack          5  6                   (H) 502d00   00 00 00 00 10              0x5e529f1f  CRC ERROR
+                                                                   6             4   0 (D) 00010000 00000000 00000000 00000000
+                                                                   6             4   4 (D) 00000000 00000000 00000000 00000000
+                                                                   6             4   8 (D) 00000000 00000000 00000000 00000000
+                                                                   6             4  12 (D) 00000000 00000000 00000000 00000000
+     ** CRC ERROR: byte 482 sent 00 received 10
+
+A->B        601.600       617.600  NOP          5  Ack          5                      (H) 402d00   00 00 00 00 00              0x9db5a07e  OK
+A->B        608.000       624.000  Replay       5  Explicit     -  6                   (H) 300500   00 00 00 00 10              0x52ec16cc  ACCEPTED
+                                                                   6             4   0 (D) 00010000 00000000 00000000 00000000
+                                                                   6             4   4 (D) 00000000 00000000 00000000 00000000
+                                                                   6             4   8 (D) 00000000 00000000 00000000 00000000
+                                                                   6             4  12 (D) 00000000 00000000 00000000 00000000
+     -- first sent at 556.800 ns
+```
+
+```bash
+grep -v NOP dl_A2B.log                  # no NOP Flits
+grep -F '**' dl_*.log                   # every problem on the link
+make run UVM_TEST=ualink_tl_flit_test SIM_ARGS=+DL_CORRUPT_FLIT=5    # the example above
+```
+
+`Data_Link_Layer/ualink_dl_env/ualink_dl_flit_logger.sv` only listens: to the DL transmitter, the output of the
+link, the accepted flits of the receiver and `link_status_ap`. `ualink_upli_basic_env` creates one per
+direction (`dl_log_a2b`, `dl_log_b2a`).
+
 ### Parity <!-- [parity] -->
 
 All 20 parity signals of the interface are driven and checked (spec tables 2-2, 2-8, 2-11
@@ -806,6 +854,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Completer memory model (write then read back) | Done (`upli_mem_wr_rd_test`) — byte-addressed, per accelerator, `cfg.mem`; atomics do not change memory yet <!-- [mem-model] --> |
 | Write/read data integrity scoreboard, tag / one-response checks | Done (`upli_sb_rand_test`; also active in every other test) — reference memory, RdRsp checked on the target and requester links, forwarding check, end-of-test memory compare <!-- [upli-sb] --> |
 | Transaction log | Done — always written: `sim/upli_A2B.log`, `sim/upli_B2A.log` (see section 4) |
+| DL Flit log | Done — always written: `sim/dl_A2B.log`, `sim/dl_B2A.log` (see section 4) <!-- [dl-log] --> |
 | TL TX flits → TL RX decode between A and B | Done (`ualink_tl_flit_test`, `ualink_tl_bidir_rand_test`) — uncompressed fields <!-- [tl-flit] --> |
 | TL flow control | Done (`ualink_tl_flow_control_test`) — Pool and VC credits; no Shared Data Buffer mode |
 | Compressed fields, vendor defined commands, several fields per control half on TX, authentication, PL | Not yet |

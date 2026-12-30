@@ -48,6 +48,7 @@ package ualink_dl_pkg;
 
   `include "ualink_dl_slot_engine.sv"
   `include "ualink_dl_env.sv"
+  `include "ualink_dl_flit_logger.sv"   // [dl-log]
 
 endpackage: ualink_dl_pkg
 
