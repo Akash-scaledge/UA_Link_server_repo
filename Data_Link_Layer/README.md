@@ -31,7 +31,7 @@ Do not change an object after it was written to a port. Clone it instead.
 ## Compile and run
 
 ```
-cd tests/tb_ualink_dl_back_to_back_sys/sim
+cd Data_Link_Layer/tb/sim
 make regress                              # compile and run all twelve tests
 make run UVM_TEST=ualink_dl_carry_test    # one test, after make comp
 make regress COV=1                        # also collect line coverage
