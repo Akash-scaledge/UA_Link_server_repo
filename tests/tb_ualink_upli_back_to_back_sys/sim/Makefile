@@ -201,7 +201,8 @@ DL_TESTS := \
  upli_b2a_test \
  upli_bidir_test \
  ualink_tl_flit_test \
- ualink_tl_bidir_rand_test
+ ualink_tl_bidir_rand_test \
+ ualink_sys_config_test
 
 # No traffic from A to B: the base test and the tests of single TL blocks
 OTHER_TESTS := \
@@ -215,7 +216,7 @@ OTHER_TESTS := \
 
 # The parity tests allow only a fixed time for each check and a replay can take longer, so
 # they get no random CRC errors. upli_parity_test runs with one corrupted DL Flit.
-DL_ERROR_TESTS := $(filter-out upli_credit_stall_test upli_parity_test upli_parity_drop_test,$(DL_TESTS))
+DL_ERROR_TESTS := $(filter-out upli_credit_stall_test upli_parity_test upli_parity_drop_test ualink_sys_config_test,$(DL_TESTS))
 
 # Error injection, one error per run, chosen by +INJ=<name>. See test/ualink_err_inj_tests.sv.
 UPLI_INJ := PARITY POISON RD_POISON DATA_BIT RD_DATA_BIT BAD_OFFSET NO_LAST BAD_STATUS BAD_TAG \

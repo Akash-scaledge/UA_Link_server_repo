@@ -15,7 +15,8 @@
  `uvm_component_utils(ualink_tl_env)
 
    ualink_upli_env_config upli_cfg;//USED FOR DEBUG ONLY
-   // Created in build_phase; tests may change it until end_of_elaboration
+   // From uvm_config_db "tl_cfg", otherwise created in build_phase; tests may change it
+   // until end_of_elaboration
    ualink_tl_config       tl_cfg;
 
   // Agent handles
@@ -46,7 +47,8 @@
     tl_rx_agent.comp_vif = upli_cfg.upli_vif.get_completer_if(0); // receives app requests
     tl_tx_agent.orig_vif = upli_cfg.upli_vif.get_orignator_if(1); // issues requests to app
 
-    tl_cfg      = ualink_tl_config::type_id::create("tl_cfg");
+    if (!uvm_config_db#(ualink_tl_config)::get(this, "", "tl_cfg", tl_cfg))
+      tl_cfg    = ualink_tl_config::type_id::create("tl_cfg");
     tl_core     = ualink_tl_core::type_id::create("tl_core", this);
     tl_core.cfg = tl_cfg;
     tl_core.vif = upli_cfg.upli_vif;

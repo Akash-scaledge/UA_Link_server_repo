@@ -1,0 +1,6 @@
+// The config of the whole setup, all from src/. Needs the UPLI, TL and DL packages.
+`include "ualink_system_types.sv"
+`include "ualink_port_config.sv"
+`include "ualink_station_config.sv"
+`include "ualink_device_config.sv"
+`include "ualink_system_config.sv"

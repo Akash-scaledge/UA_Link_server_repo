@@ -53,6 +53,8 @@ UALINK/
 │   ├── ualink_upli_config.sv              per-agent config (widths, credits, bifurcation)
 │   ├── ualink_upli_env_config.sv          env config: number of agents, vif, per-agent configs
 │   ├── ualink_upli_common.sv              credit counters / handshake flags shared by agents
+│   ├── ualink_system_config.sv            the whole setup: devices, stations, ports <!-- [sys-cfg] -->
+│   ├── ualink_device/station/port_config.sv, ualink_system_types.sv   its parts
 │   └── ualink_tl_transaction.sv           TL flit / half-flit item
 ├── ualink_upli_orignator_agent/           agent, driver, monitor, sequencer, *_common classes
 ├── ualink_upli_completer_agent/           agent, driver, monitor, sequencer, *_common classes
@@ -69,7 +71,7 @@ UALINK/
     ├── top/ualink_upli_top.sv             clock, reset, interface, run_test()
     ├── hdl/ualink_upli_hdl_wrapper.sv     wires originator[i] <-> completer[i]
     ├── pkg/ualink_upli_env_pkg.sv         test package: includes env, sequences, tests
-    ├── env/                               ualink_upli_basic_env, ualink_upli_cust_config
+    ├── env/                               ualink_upli_basic_env and its parts (device, station, link)
     ├── test/                              tests and sequences
     └── sim/Makefile                       compile / run / waves
 ```
@@ -93,16 +95,25 @@ over two links (see [TL FLIT path](#tl-flit-path-)), through a DL endpoint below
      each: upli_orignator_interface[0..1] <-> upli_completer_interface[0..1]
 
  uvm_test_top
- └── m_env (ualink_upli_basic_env)
-     ├── upli_env    A application: upli_orignator_agent_0 (A0), upli_completer_agent_0 (A1)
-     ├── tl_env      TL-A:          tl_rx_agent (completer, A0), tl_tx_agent (originator, A1)
-     ├── tl_env_b    TL-B:          tl_rx_agent (completer, B0), tl_tx_agent (originator, B1)
-     ├── upli_env_b  B application: upli_orignator_agent_0 (B0), upli_completer_agent_0 (B1)
-     ├── tl_link_a2b, tl_link_b2a   FLITs between TL-A and TL-B
-     ├── dl_a, dl_b                 DL endpoints below TL-A and TL-B
-     ├── pl_a2b, pl_b2a             links between dl_a and dl_b, in place of the PL
-     └── a2b_req_fifo, b2a_rsp_fifo, b2a_req_fifo, a2b_rsp_fifo  (received by a TL, to be driven on UPLI)
+ └── m_env (ualink_upli_basic_env)      built from ualink_system_config, see section 7
+     ├── acc_0 (ualink_device_env)      Accelerator A
+     │   └── stn_0 (ualink_station_env)
+     │       ├── upli_env   application: upli_orignator_agent_0 (A0), upli_completer_agent_0 (A1)
+     │       ├── tl_env     TL-A:        tl_rx_agent (completer, A0), tl_tx_agent (originator, A1)
+     │       ├── dl_0       DL endpoint of port 0
+     │       └── req_fifo, rsp_fifo      received by TL-A, to be driven on UPLI
+     ├── acc_1 (ualink_device_env)      Accelerator B, the same parts with links B0 and B1
+     ├── link_a2b (ualink_port_link)    A to B
+     │   ├── tl_link_a2b                FLITs from TL-A, compared after the DL
+     │   ├── pl_a2b                     link between the DLs, in place of the PL
+     │   └── dl_log_a2b                 dl_A2B.log
+     ├── link_b2a (ualink_port_link)    B to A
+     └── sb_a2b, sb_b2a                 scoreboards
 ```
+
+`m_env` has a short name for each of these parts: `upli_env`, `tl_env`, `dl_a` and `upli_env_b`,
+`tl_env_b`, `dl_b` for A and B, and `tl_link_a2b`, `pl_a2b`, `dl_log_a2b` with their `_b2a` partners.
+They are set in `connect_phase`. The tests and the text below use them. <!-- [sys-cfg] -->
 
 | Link | Originator side | Completer side | Carries |
 |---|---|---|---|
@@ -123,7 +134,7 @@ A app originator <--A0-- TL-A completer <==FLITs, tl_link_b2a== TL-B originator 
 - A TL originator collects each WrRsp and each complete RdRsp burst and writes it to
   `orig_driver.rsp_out_ap`.
 - `ualink_p2p_fwd_req_seq` / `ualink_p2p_fwd_rsp_seq` (in `env/ualink_p2p_fwd_seqs.sv`) run in
-  `m_env.run_phase` and drive what a TL received from its peer on that TL's sequencers.
+  the `run_phase` of each station and drive what a TL received from its peer on that TL's sequencers.
 - A completer with `auto_response = 1` answers every request: Read/AtomicR → RdRsp with data,
   everything else → WrRsp; status OKAY, tag echoed.
 
@@ -187,7 +198,7 @@ TL-B -> tl_link_b2a -> dl_b -> pl_b2a -> dl_a -> tl_link_b2a -> TL-A
 ```
 
 `ualink_upli_basic_env` creates and connects the DL itself, so every test goes through it. Both ends
-run with link level replay (`dl_cfg.llr_enable = 1`, DL Release 2). A UPLI reset also restarts the DL.
+run with link level replay (`dl_cfg.llr_enable = 1` in each port config, DL Release 2). A UPLI reset also restarts the DL.
 
 - `tl_link_*` compares every FLIT that leaves the DL with the FLIT the TL sent (`TL_DL` error).
 - `m_env` keeps the run phase open until the last FLITs have arrived (20 us at most), then checks that
@@ -443,8 +454,8 @@ grep -A20 'Summary' upli_*.log          # the summaries
 
 #### How it is built
 
-`ualink_upli_env/ualink_upli_txn_logger.sv` is a passive `uvm_subscriber`. `ualink_upli_basic_env`
-creates four of them (`trace_a0`, `trace_a1`, `trace_b0`, `trace_b1`) and connects each to its link's
+`ualink_upli_env/ualink_upli_txn_logger.sv` is a passive `uvm_subscriber`. `ualink_station_env`
+creates two per station (`trace_app` for link 0, `trace_tl` for link 1) and connects each to its link's
 originator monitor (`orig_monitor.orig_mon_ap`), which samples all eight channels of the link.
 No driver or monitor behaviour changes.
 
@@ -663,6 +674,7 @@ B1 (`rd_rsp_tag` / `wr_rsp_tag`), then A0 (`rd_rsp_tag` / `wr_rsp_tag`).
 | `upli_bidir_test` | `upli_sb_rand_seq` on A's and B's originator | A and B send at the same time, with the same tags and addresses in both directions, so a transaction that goes the wrong way gives wrong data. Both scoreboards and all four links are checked, and that the two directions overlapped in time (plusargs as `upli_b2a_test`) <!-- [b2a] --> |
 | `ualink_tl_flit_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | 64-byte Write and Read at 0x1000, A → B and B → A: number and every bit of the FLITs <!-- [tl-flit] --> |
 | `ualink_tl_bidir_rand_test` | `upli_sb_rand_seq` on both sides | random traffic in both directions at once with few TL credits; all credits back at the end (`+NUM_TXNS=<n>`, default 200). `+TL_CORRUPT_FLIT=<n> +TL_CORRUPT_BIT=<b>`, `+TL_DROP_FLIT=<n>` and `+TL_DROP_CREDIT=1` must make it FAIL (inverting a data byte whose byte enable is 0 does no harm) |
+| `ualink_sys_config_test` | `upli_sb_rand_seq` | `ualink_system_config` accepts the default setup and rejects wrong or not yet implemented values; then random traffic A → B with 100G lanes, a longer link A → B and CRC errors only from B to A <!-- [sys-cfg] --> |
 | `ualink_tl_control_codec_test`, `ualink_tl_data_codec_test` | none | fields against the bit positions of the spec tables; half-flits, byte enable placement, poison |
 | `ualink_tl_rx_unpack_test` | none | hand-made FLITs: several fields per control half, swapped last half, messages, poison (spec tables 5-13, 5-14), illegal FLITs |
 | `ualink_tl_adapter_test` | none | every UPLI field survives UPLI → FLITs → UPLI, for all commands |
@@ -806,7 +818,51 @@ make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=upli_my_test VERB
 
 ## 7. Configuration
 
-The base test creates four config objects. Each is a `ualink_upli_cust_config` with
+### The setup: `ualink_system_config` <!-- [sys-cfg] -->
+
+One object describes the whole setup, and `ualink_upli_basic_env` builds what it says:
+
+```
+ualink_system_config                 topology, sizes, speed
+└── acc_cfg[a]  ualink_device_config       one per accelerator: kind, id, impl
+    └── station_cfg[s]  ualink_station_config    app_cfg, tl_upli_cfg: UPLI configs of both sides
+        └── port_cfg[p]  ualink_port_config          tl_cfg, dl_cfg, link_delay, corrupt_rate, corrupt_nth
+```
+
+| Field (`ualink_system_config`) | Default | Meaning | Works today |
+|---|---|---|---|
+| `topology` | `UALINK_DIRECT` | direct link, or `UALINK_SWITCHED` | direct |
+| `num_accelerators` | 2 | direct: exactly 2 | 2 |
+| `num_stations` | 1 | stations per accelerator | 1 |
+| `bif_mode` | `UPLI_BIF_X4_1` | 1, 2 or 4 ports per station, the same for all stations (spec 2.4) | `UPLI_BIF_X4_1` |
+| `lane_rate` | `UALINK_LANE_200G` | or `UALINK_LANE_100G`; sets `dl_cfg.tick_ps` of every port (spec 6.4.2.2) | both |
+| `num_switches` | 0 | switched setup: 0 = one per accelerator port | 0 |
+| `vpod_id[]` | all 0 | switched setup: Virtual Pod of each accelerator | no effect yet |
+| `tl_passthrough` | 0 | 1 = no FLITs and no DL, as `+TL_PASSTHROUGH=1` | yes |
+
+`impl` of a device says who plays it: `UALINK_VIP`, later also `UALINK_RTL_CORE` or `UALINK_RTL_FULL`.
+A value that does not work yet, or that is wrong, stops the run at time 0 with a `SYS_CFG` fatal message
+that names the field.
+
+The base test creates `m_sys_cfg`. A test changes it in two places:
+
+```systemverilog
+virtual function void configure_system();          // before the parts are created: setup and speed
+  super.configure_system();
+  m_sys_cfg.lane_rate = UALINK_LANE_100G;
+endfunction
+
+virtual function void build_phase(uvm_phase phase);
+  super.build_phase(phase);                        // after that: single ports
+  m_sys_cfg.acc_cfg[1].station_cfg[0].port_cfg[0].corrupt_rate = 50;   // CRC errors B to A
+endfunction
+```
+
+The plusargs `+DL_CORRUPT_FLIT`, `+DL_CORRUPT_RATE`, `+DL_DELAY` and `+TL_PASSTHROUGH` win over the fields.
+
+### UPLI agents
+
+The base test creates four config objects and puts them in station 0 of A and B. Each is a `ualink_upli_cust_config` with
 `orig_cfg[0]` (the originator agent) and `comp_cfg[0]` (the completer agent):
 
 | Config | Used by |
@@ -861,6 +917,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | DL below each TL, with link level replay | Done — in every test, `make regress_dl_err` for CRC errors <!-- [dl] --> |
 | Parity generation and checking | Done (`upli_parity_test`, `upli_parity_drop_test`) — all 20 signals, data poisoning, Drop Mode per agent; no Isolation Mode <!-- [parity] --> |
 | UVM callbacks and error injectors in UPLI and DL | Done (`make regress_inj`) <!-- [callback] --> |
+| Setup from one config object (`ualink_system_config`) | Partial (`ualink_sys_config_test`) — 2 accelerators, 1 station, 1 port x4, 200G or 100G lanes; more stations, ports, switches and RTL are rejected <!-- [sys-cfg] --> |
 | Multi-port (X2_2 / X1_4) | Not yet — config arrays are sized by width, not port count |
 
 Other known issues:

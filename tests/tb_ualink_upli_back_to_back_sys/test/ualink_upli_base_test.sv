@@ -14,6 +14,9 @@ class ualink_upli_base_test extends uvm_test;
   ualink_upli_cust_config    m_cfg_b;      // upli_env_b (Accelerator B application side)
   ualink_upli_cust_config    m_tl_cfg;     // tl_env    (TL-A: tl_rx_agent comp_cfg[0], tl_tx_agent orig_cfg[0])
   ualink_upli_cust_config    m_tl_cfg_b;   // tl_env_b  (TL-B)
+  // [sys-cfg] the whole setup. The four configs above are the ones of station 0 of
+  //           accelerators 0 (A) and 1 (B). Change it in configure_system().
+  ualink_system_config       m_sys_cfg;
 
   // ------------------------------------------------------------
   // Extern Method Declarations
@@ -22,6 +25,11 @@ class ualink_upli_base_test extends uvm_test;
                       uvm_component parent = null);
 
   extern function void build_phase(uvm_phase phase);
+
+  // [sys-cfg] A test sets the fields of m_sys_cfg here, before build() creates the
+  //           device, station and port configs. Single ports can be changed in
+  //           build_phase after super.build_phase().
+  extern virtual function void configure_system();
 
   extern function void end_of_elaboration_phase(uvm_phase phase);
 
@@ -57,10 +65,6 @@ function void ualink_upli_base_test::build_phase(uvm_phase phase);
     )
   end
   
-  // Push config down to env and children
-  uvm_config_db#(ualink_upli_cust_config)::set(
-    this, "m_env", "upli_cfg", m_cfg);
-
   // [p2p] Accelerator B + separate TL configs
   m_cfg_b    = ualink_upli_cust_config::type_id::create("m_cfg_b");
   m_tl_cfg   = ualink_upli_cust_config::type_id::create("m_tl_cfg");
@@ -69,13 +73,19 @@ function void ualink_upli_base_test::build_phase(uvm_phase phase);
     `uvm_fatal(get_full_name(), "upli_vif_b (Accelerator B interface) not found in uvm_config_db")
   m_tl_cfg.upli_vif   = m_cfg.upli_vif;
   m_tl_cfg_b.upli_vif = m_cfg_b.upli_vif;
-  uvm_config_db#(ualink_upli_cust_config)::set(this, "m_env", "upli_cfg_b", m_cfg_b);
-  uvm_config_db#(ualink_upli_cust_config)::set(this, "m_env", "tl_cfg",     m_tl_cfg);
-  uvm_config_db#(ualink_upli_cust_config)::set(this, "m_env", "tl_cfg_b",   m_tl_cfg_b);
- 
- 
+
+  // [sys-cfg] the setup, with the four configs above in station 0 of A and B
+  m_sys_cfg = ualink_system_config::type_id::create("m_sys_cfg");
+  configure_system();
+  m_sys_cfg.build();
+  m_sys_cfg.set_upli_cfg(0, 0, m_cfg,   m_tl_cfg);
+  m_sys_cfg.set_upli_cfg(1, 0, m_cfg_b, m_tl_cfg_b);
+  uvm_config_db#(ualink_system_config)::set(this, "m_env", "sys_cfg", m_sys_cfg);
 
 endfunction : build_phase
+
+function void ualink_upli_base_test::configure_system();
+endfunction : configure_system
 
 // ------------------------------------------------------------
 // end_of_elaboration_phase
