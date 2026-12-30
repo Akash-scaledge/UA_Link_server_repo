@@ -237,6 +237,9 @@ Known limitations:
   (Time ns = Request / first beat, single column since UPLI is parallel; Dir, Type, Tag, Cmd/Status, Address, Bytes, Beats, P, VC, CrdLeft, Lat), data as
   4-dword rows, `**` problem lines, HOW TO READ at top, summary per link at the end. README §4 documents it.
   `*_common` runs in driver and monitor copies: only the copy with `mon_ap_en = 1` (monitor) writes the AP.
+- DL Flit log (always on): `sim/dl_A2B.log`, `sim/dl_B2A.log`, one entry per DL Flit in order of sending.
+  `ualink_dl_flit_logger` (Data_Link_Layer/ualink_dl_env) only listens; it pairs sent, arrived and accepted flits by
+  `ualink_dl_flit.id`, so code that changes a flit on the way must keep the id. `+DL_LOG_NOPS=1`: every NOP Flit.
 - Debugging a stuck transaction: logs print one line per hop (`UPLI_COMP_RX`, `TL_P2P`,
   `UPLI_COMP_TX`, `UPLI_ORIG_RX`, `UPLI_P2P`); the last line shows where it stopped. Check credits
   (`*_credit_init_done`, `*_credit_vld`) first.
