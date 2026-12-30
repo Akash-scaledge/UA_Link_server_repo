@@ -59,6 +59,7 @@ UALINK/
 ├── ualink_upli_orignator_agent/           agent, driver, monitor, sequencer, *_common classes
 ├── ualink_upli_completer_agent/           agent, driver, monitor, sequencer, *_common classes
 ├── ualink_upli_env/ualink_upli_env.sv     creates N originator + N completer agents
+├── ualink_upli_env/ualink_upli_coverage.sv  functional coverage of one UPLI link <!-- [cov] -->
 ├── Transaction_Layer/
 │   ├── ualink_tl_env/                     TL env: tl_rx_agent, tl_tx_agent, tl_core, adapters
 │   ├── ualink_tl_common/                  packet, codecs, config, flow control, core, link
@@ -326,6 +327,7 @@ or `cd` into that `sim` folder and use plain `make <target>`.
 | `make regress` | compiles, runs every test once with `SEED`, prints `PASSED` / `FAILED` for each <!-- [dl] --> |
 | `make regress_dl_err` | the same with CRC errors on the link: 5% of all DL Flits, then one DL Flit |
 | `make regress_inj` | one error per run from the injectors of UPLI and DL <!-- [callback] --> |
+| `make cov` | functional coverage report → `cov_report/` <!-- [cov] --> |
 | `make help` | lists targets and variables |
 
 | Variable | Default | Meaning |
@@ -597,6 +599,34 @@ inj.trigger.arm_rate(20);     // or 20 of 1000, until inj.trigger.disarm()
 - The DL hooks are outside the DL's own checkers: an injected error is an error on the line.
 - `make regress_inj` sends every kind once and checks that it is detected, or repaired by the DL. The VIP
   has no check for UPLI credits that are lost or too many, so those two runs only look at the counters.
+
+### Functional coverage <!-- [cov] -->
+
+The coverage is always collected. The runs of one `make` command add up in `simv.vdb`, so give all targets
+together (`-k`: the report is made even when a test failed):
+
+```
+make -k clean regress regress_dl_err regress_inj cov
+```
+
+Open `cov_report/dashboard.html`, or read `cov_report/grpinfo.txt`.
+
+| Class | What it covers |
+|---|---|
+| `ualink_upli_coverage` | one UPLI link: handshake, reset, port turns, Requests, responses, credits, parity, poison, Drop Mode. `cov_app` and `cov_tl` in every `ualink_station_env` |
+| `ualink_system_coverage` | stations, ports, lane rate, and which accelerators have Requests waiting at the same time. `m_env.cov` |
+| `ualink_upli_err_injector` | which errors were really injected |
+| `ualink_dl_coverage`, `ualink_dl_llr_coverage` | DL Flits and replay, see `Data_Link_Layer/README.md` |
+
+- The coverpoints have the names of the sheet "Coverage bins" of the feature list. A UPLI bin counts as
+  hit when it was hit on any link. `cp_wr_beats`, `cp_use_ch` and `cp_ret_ch` are only there for a cross.
+- 378 of the 480 planned UPLI bins are in the code. The other 102 belong to features that the VIP does
+  not have yet, so no test could hit them: single-beat Read Response, the signals new in v2.0, Read while
+  write data is sent, atomic operation on the memory, vendor defined commands, Strict Ordering, watchdog
+  timer, Isolation Mode, authentication, in-network commands, end to end check of VC and ASI, response
+  delay. Add them together with the feature.
+- `cp_illegal` counts broken rules. Only an error test should hit it.
+- The TL has no functional coverage yet.
 
 ### Viewing waveforms <!-- [wave-guide] -->
 
@@ -951,6 +981,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Compressed fields, vendor defined commands, several fields per control half on TX, authentication, PL | Not yet |
 | DL below each TL, with link level replay | Done — in every test, `make regress_dl_err` for CRC errors <!-- [dl] --> |
 | Parity generation and checking | Done (`upli_parity_test`, `upli_parity_drop_test`) — all 20 signals, data poisoning, Drop Mode per agent; no Isolation Mode <!-- [parity] --> |
+| Functional coverage of UPLI and DL | Partial — `make cov`; no covergroups in the TL yet <!-- [cov] --> |
 | UVM callbacks and error injectors in UPLI and DL | Done (`make regress_inj`) <!-- [callback] --> |
 | Setup from one config object (`ualink_system_config`) | Partial (`ualink_sys_config_test`) — 2 accelerators, stations, ports, IDs, 200G or 100G lanes; switches and RTL are rejected <!-- [sys-cfg] --> |
 | 1, 2 or 4 ports per station (X4_1 / X2_2 / X1_4), TDM | Done (`ualink_multi_port_test`) — a checker on every link reports a port that is used out of its turn (`UPLI_TDM`) <!-- [ports] --> |

@@ -22,6 +22,7 @@ class ualink_upli_basic_env extends uvm_env;
   ualink_port_link       links[$];
   // [upli-sb] write/read data integrity
   ualink_upli_scoreboard sb[][];
+  ualink_system_coverage cov;             // [cov] setup and directions; the links: acc[a].stn[s].cov_app, cov_tl
 
   // Short names for accelerators 0 (A) and 1 (B), station 0, port 0. Valid from the end of
   // connect_phase. The DLs and links are null with +TL_PASSTHROUGH=1.
@@ -94,6 +95,9 @@ function void ualink_upli_basic_env::build_phase(uvm_phase phase);
     acc[a].file_label     = sys_cfg.acc_cfg[a].file_label();
     make_scoreboards(a);
   end
+  cov         = ualink_system_coverage::type_id::create("cov", this);
+  cov.sys_cfg = sys_cfg;
+  cov.acc     = acc;
   if (!tl_passthrough)
     for (int s = 0; s < sys_cfg.num_stations; s++)
       for (int p = 0; p < sys_cfg.num_ports(); p++)

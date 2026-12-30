@@ -38,12 +38,28 @@ class ualink_upli_err_injector extends ualink_upli_callback;
   bit [10:0]         tag_xor    = 11'h400;
   upli_credit_ch_e   credit_ch  = UPLI_CREDIT_REQ;
 
+  // [cov] what was really injected
+  covergroup cg_inj with function sample(upli_inj_e what, bit on_rd_rsp);
+    type_option.merge_instances = 1;
+    cp_inj: coverpoint {on_rd_rsp, what[3:0]} {
+      bins PARITY      = {{1'b0, 4'(UPLI_INJ_PARITY)}};       bins POISON      = {{1'b0, 4'(UPLI_INJ_POISON)}};
+      bins RD_POISON   = {{1'b1, 4'(UPLI_INJ_POISON)}};       bins DATA_BIT    = {{1'b0, 4'(UPLI_INJ_DATA_BIT)}};
+      bins RD_DATA_BIT = {{1'b1, 4'(UPLI_INJ_DATA_BIT)}};     bins BAD_OFFSET  = {{1'b0, 4'(UPLI_INJ_BAD_OFFSET)}};
+      bins NO_LAST     = {{1'b0, 4'(UPLI_INJ_NO_LAST)}};      bins BAD_STATUS  = {{1'b0, 4'(UPLI_INJ_BAD_STATUS)}};
+      bins BAD_TAG     = {{1'b0, 4'(UPLI_INJ_BAD_TAG)}};      bins DROP        = {{1'b0, 4'(UPLI_INJ_DROP)}};
+      bins LOSE_CREDIT = {{1'b0, 4'(UPLI_INJ_LOSE_CREDIT)}};  bins EXTRA_CREDIT = {{1'b0, 4'(UPLI_INJ_EXTRA_CREDIT)}};
+    }
+  endgroup
+
   function new(string name = "ualink_upli_err_injector");
     super.new(name);
+    cg_inj  = new();
     trigger = new("trigger");
   endfunction
 
-  protected virtual function void note(uvm_component drv, string what);
+  // on_rd_rsp counts only for errors that have a bin for each data channel
+  protected virtual function void note(uvm_component drv, string what, bit on_rd_rsp = 0);
+    cg_inj.sample(kind, on_rd_rsp && (kind inside {UPLI_INJ_POISON, UPLI_INJ_DATA_BIT}));
     `uvm_info("UPLI_INJ", $sformatf("%s: %s, %s", drv.get_full_name(), kind.name(), what), UVM_LOW)
   endfunction
 
@@ -84,7 +100,7 @@ class ualink_upli_err_injector extends ualink_upli_callback;
     if (beat_no >= 0 && int'(beat.index) != beat_no) return;
     if (kind == UPLI_INJ_NO_LAST && !beat.last) return;
     if (!trigger.fire()) return;
-    note(drv, $sformatf("%s, beat %0d", id_s(xact), beat.index));
+    note(drv, $sformatf("%s, beat %0d", id_s(xact), beat.index), beat.is_rd_rsp);
     case (kind)
       UPLI_INJ_POISON:     beat.data_error = 1;
       UPLI_INJ_DATA_BIT:   beat.data       = beat.data ^ (512'b1 << bit_no);

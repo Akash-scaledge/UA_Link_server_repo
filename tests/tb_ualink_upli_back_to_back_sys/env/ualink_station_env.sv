@@ -38,6 +38,10 @@ class ualink_station_env extends uvm_env;
   ualink_upli_tdm_checker tdm_app;        // link 0
   ualink_upli_tdm_checker tdm_tl;         // link 1
 
+  // [cov] functional coverage of each UPLI link
+  ualink_upli_coverage cov_app;           // link 0
+  ualink_upli_coverage cov_tl;            // link 1
+
   function new(string name = "ualink_station_env", uvm_component parent = null);
     super.new(name, parent);
   endfunction
@@ -56,6 +60,12 @@ class ualink_station_env extends uvm_env;
     make_tdm.link_name = $sformatf("%s, station %0d", link, cfg.id);
     make_tdm.num_ports = cfg.app_cfg.orig_cfg[0].num_ports();
     make_tdm.vif       = vif;
+  endfunction
+
+  function ualink_upli_coverage make_cov(string inst, virtual ualink_upli_orignator_interface vif);
+    make_cov           = ualink_upli_coverage::type_id::create(inst, this);
+    make_cov.num_ports = cfg.app_cfg.orig_cfg[0].num_ports();
+    make_cov.vif       = vif;
   endfunction
 
   virtual function void build_phase(uvm_phase phase);
@@ -85,6 +95,8 @@ class ualink_station_env extends uvm_env;
     trace_tl  = make_trace("trace_tl",  {label, "1"}, {"TL-", label}, {"App", label}, "origTL");
     tdm_app   = make_tdm("tdm_app", {label, "0"}, cfg.app_cfg.upli_vif.get_orignator_if(0));
     tdm_tl    = make_tdm("tdm_tl",  {label, "1"}, cfg.app_cfg.upli_vif.get_orignator_if(1));
+    cov_app   = make_cov("cov_app", cfg.app_cfg.upli_vif.get_orignator_if(0));
+    cov_tl    = make_cov("cov_tl",  cfg.app_cfg.upli_vif.get_orignator_if(1));
   endfunction
 
   virtual function void connect_phase(uvm_phase phase);
@@ -105,6 +117,11 @@ class ualink_station_env extends uvm_env;
     tl_env.tl_tx_agent.orig_monitor.orig_mon_ap.connect(trace_tl.analysis_export);
     // [mem-model] the application's completer answers link 1 from its memory
     trace_tl.mem = cfg.app_cfg.comp_cfg[0].mem;
+    // [cov] sender and receiver of each link
+    cov_app.orig_agent = upli_env.upli_orignator_agent[0];
+    cov_app.comp_agent = tl_env.tl_rx_agent;
+    cov_tl.orig_agent  = tl_env.tl_tx_agent;
+    cov_tl.comp_agent  = upli_env.upli_completer_agent[0];
   endfunction
 
   // The TL sends what it received from its peer, for the whole simulation (no objection)

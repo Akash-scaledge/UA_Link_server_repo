@@ -24,6 +24,7 @@ package ualink_upli_env_pkg;
   `include "ualink_station_env.sv"      // [sys-cfg] parts of the env, one per config object
   `include "ualink_device_env.sv"
   `include "ualink_port_link.sv"
+  `include "ualink_system_coverage.sv"  // [cov]
   `include "ualink_upli_basic_env.sv"
 
   `include "ualink_upli_base_test.sv"
