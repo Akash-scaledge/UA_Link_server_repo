@@ -48,7 +48,6 @@ package ualink_upli_env_pkg;
   `include "upli_credit_stall_test.sv"    // [credit-stall] after upli_credit_init_test, upli_spec_rules_test
   `include "ualink_sys_config_test.sv"    // [sys-cfg] after upli_sb_rand_test
   `include "ualink_multi_port_test.sv"    // [ports] after upli_sb_seqs
-  `include "ualink_multi_port_test.sv"    // [ports] after upli_sb_seqs
   `include "ualink_err_inj_tests.sv"      // [callback] after upli_sb_rand_test, upli_parity_test
 
 endpackage: ualink_upli_env_pkg

@@ -12,8 +12,6 @@
 //   rsp_export : complete responses received by the TL's originator
 //   The adapters of all ports are connected to the same agents; each takes only what is on
 //   its own port, port_id.
-//   The adapters of all ports are connected to the same agents; each takes only what is on
-//   its own port, port_id.
 // ----------------------------------------------------------------------------
 class ualink_tl_tx_adapter extends uvm_component;
 
