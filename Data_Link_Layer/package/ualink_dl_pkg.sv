@@ -12,6 +12,7 @@ package ualink_dl_pkg;
   import uvm_pkg::*;
 
   import ualink_tl_pkg::*;
+  import ualink_upli_pkg::ualink_err_trigger;     // common to all injectors
 
   // src/
   `include "ualink_dl_types.sv"
@@ -20,6 +21,8 @@ package ualink_dl_pkg;
   `include "ualink_dl_flit.sv"
   `include "ualink_dl_worker.sv"
   `include "ualink_dl_link_items.sv"
+  `include "ualink_dl_callback.sv"
+  `include "ualink_dl_err_injector.sv"
 
   // ualink_dl_env/
   `include "ualink_dl_coverage.sv"

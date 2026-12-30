@@ -89,6 +89,9 @@ class ualink_upli_common;
   //          (cfg.parity_err_inj). Call once per beat; en = 0: nothing is sent.
   extern virtual function bit parity_inj(upli_parity_e sig, bit en = 1'b1);
 
+  // [callback] Sender: lets the callbacks of the driver invert a parity signal
+  extern virtual function void cb_parity(upli_parity_e sig, ref bit invert);
+
   // [parity] Receiver: parity errors of the current clock, one bit per upli_parity_e.
   //          Implemented by the originator and completer commons.
   extern virtual function upli_parity_vec_t rx_parity_errs();
@@ -215,10 +218,19 @@ endfunction: credit_init_ok
 
 // ===============================================
 function bit ualink_upli_common::parity_inj(upli_parity_e sig, bit en = 1'b1);
-  if (!en || cfg.parity_err_inj[sig] == 0) return 1'b0;
-  cfg.parity_err_inj[sig] = cfg.parity_err_inj[sig] - 1;
-  return (cfg.parity_err_inj[sig] == 0);
+  bit invert;
+  if (!en) return 1'b0;
+  if (cfg.parity_err_inj[sig] != 0) begin
+    cfg.parity_err_inj[sig] = cfg.parity_err_inj[sig] - 1;
+    invert = (cfg.parity_err_inj[sig] == 0);
+  end
+  cb_parity(sig, invert);   // [callback]
+  return invert;
 endfunction: parity_inj
+
+// ===============================================
+function void ualink_upli_common::cb_parity(upli_parity_e sig, ref bit invert);
+endfunction: cb_parity
 
 // ===============================================
 function upli_parity_vec_t ualink_upli_common::rx_parity_errs();

@@ -184,7 +184,7 @@ task ualink_upli_orignator_common::sample_req_channel_credit();
       req_credit_h.req_credit_parity     = `ORIG_MON_CB.req_credit_parity;
       req_credit_h.req_credit_init_done  = `ORIG_MON_CB.req_credit_init_done;   // [upli-trace]
 
-      if (mon_ap_en) orignator_monitor.orig_mon_ap.write(req_credit_h);   // [upli-trace] monitor copy only
+      if (mon_ap_en) orignator_monitor.publish(req_credit_h);   // [upli-trace] monitor copy only
 
     end
     upli_req_channel_credit_init_done = `ORIG_MON_CB.req_credit_init_done;
@@ -246,7 +246,7 @@ task ualink_upli_orignator_common::sample_orig_data_channel_credit();
       orig_data_credit_h.orig_data_credit_parity     = `ORIG_MON_CB.orig_data_credit_parity;
       orig_data_credit_h.orig_data_credit_init_done  = `ORIG_MON_CB.orig_data_credit_init_done;   // [upli-trace]
 
-      if (mon_ap_en) orignator_monitor.orig_mon_ap.write(orig_data_credit_h);   // [upli-trace] monitor copy only
+      if (mon_ap_en) orignator_monitor.publish(orig_data_credit_h);   // [upli-trace] monitor copy only
 
     end
     upli_orig_data_channel_credit_init_done = `ORIG_MON_CB.orig_data_credit_init_done;
@@ -277,7 +277,7 @@ task ualink_upli_orignator_common::sample_wr_rsp_channel();
       wr_rsp_channel_h.wr_rsp_vld_parity      = `ORIG_MON_CB.wr_rsp_vld_parity;
       wr_rsp_channel_h.wr_rsp_parity          = `ORIG_MON_CB.wr_rsp_parity;
 
-      if (mon_ap_en) orignator_monitor.orig_mon_ap.write(wr_rsp_channel_h);   // [upli-trace] monitor copy only
+      if (mon_ap_en) orignator_monitor.publish(wr_rsp_channel_h);   // [upli-trace] monitor copy only
 
       if (wr_rsp_channel_h.wr_rsp_pool) begin
         upli_wr_rsp_channel_credit_pool[wr_rsp_channel_h.wr_rsp_port_id]--;
@@ -319,7 +319,7 @@ task ualink_upli_orignator_common::sample_rd_rsp_channel();
       rd_rsp_channel_h.rd_rsp_data            = new[1];
       rd_rsp_channel_h.rd_rsp_data[0]         = `ORIG_MON_CB.rd_rsp_data;
 
-      if (mon_ap_en) orignator_monitor.orig_mon_ap.write(rd_rsp_channel_h);   // [upli-trace] monitor copy only
+      if (mon_ap_en) orignator_monitor.publish(rd_rsp_channel_h);   // [upli-trace] monitor copy only
 
       if (rd_rsp_channel_h.rd_rsp_pool) begin
         upli_rd_rsp_channel_credit_pool[rd_rsp_channel_h.rd_rsp_port_id]--;

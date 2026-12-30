@@ -125,7 +125,32 @@ class ualink_upli_orignator_active_common #(
   extern virtual function bit req_ctrl_parity(ualink_upli_orignator_transaction xact);
   extern virtual function bit req_addr_parity(ualink_upli_orignator_transaction xact);
 
+  // [callback]
+  extern virtual function void cb_parity(upli_parity_e sig, ref bit invert);
+  extern virtual function void cb_credit(upli_credit_ch_e ch, ref bit [3:0] vld, ref bit [3:0] pool,
+                                         ref bit [1:0] vc[4], ref bit [1:0] num[4]);
+
 endclass: ualink_upli_orignator_active_common
+
+// ==================================================================
+function void ualink_upli_orignator_active_common::cb_parity(upli_parity_e sig, ref bit invert);
+  driver.cb_pre_parity(sig, invert);
+endfunction: cb_parity
+
+// ==================================================================
+function void ualink_upli_orignator_active_common::cb_credit(upli_credit_ch_e ch, ref bit [3:0] vld, ref bit [3:0] pool,
+                                                              ref bit [1:0] vc[4], ref bit [1:0] num[4]);
+  ualink_upli_credit_beat credit = new();
+  credit.vld  = vld;
+  credit.pool = pool;
+  credit.vc   = vc;
+  credit.num  = num;
+  driver.cb_pre_credit(ch, credit);
+  vld  = credit.vld;
+  pool = credit.pool;
+  vc   = credit.vc;
+  num  = credit.num;
+endfunction: cb_credit
 
 // ==================================================================
 function ualink_upli_orignator_active_common::new (ualink_upli_config cfg, uvm_report_object reporter);
@@ -213,7 +238,7 @@ function ualink_upli_orignator_active_common::drive_xact(ualink_upli_transaction
     if (req.is_rd_rsp_credit_update_pkt) upli_rd_rsp_credit_q.push_back(req);
   end
 
-  if (req.is_request_pkt()) begin
+  if (req.is_request_pkt() && driver.cb_pre_queue(req)) begin   // [callback]
     // If it's first request after reset, set the current TDM value.
     if (tdm_set_to_port_id_after_reset == 0) begin 
       current_tdm_val = req.req_port_id;
@@ -283,6 +308,7 @@ task ualink_upli_orignator_active_common::drive_req_channel();
 
     // if xact != null then drive request to the request channel
     if (xact != null) begin
+      driver.cb_pre_drive(xact);   // [callback]
       `ORIG_DRV_CB.req_port_id         <= xact.req_port_id &
                                           ( {`UPLI_MAX_REQ_PORT_ID_WIDTH{1'b1}} >>
                                             (`UPLI_MAX_REQ_PORT_ID_WIDTH - cfg.req_port_id_width) );
@@ -340,7 +366,9 @@ task ualink_upli_orignator_active_common::drive_req_channel();
         `ORIG_DRV_CB.req_valid           <= 1'b0;
         `ORIG_DRV_CB.req_auth_tag        <= '0;     // [spec-fix]
         `ORIG_DRV_CB.req_vld_parity      <= 1'b0;   // [parity]
+        upli_req_data_q[current_tdm_val] = null;    // [callback] pre_drive may have made a Read of a Write
       end
+      driver.cb_post_drive(xact);   // [callback]
       xact = null;
     end
     else begin
@@ -525,6 +553,7 @@ task ualink_upli_orignator_active_common::drive_orig_data_beats(ualink_upli_orig
   bit [`UPLI_MAX_ORIG_DATA_PARITY_WIDTH-1:0] data_par;
   bit [`UPLI_MAX_ORIG_DATA_OFFSET_WIDTH-1:0] offset;
   bit last, err;
+  ualink_upli_data_beat beat;   // [callback]
   nbeats = xact.orig_data.size();
   // [spec-fix] a Write Message without content still has its beats, all zeros (table 2-7)
   if (nbeats == 0 && xact.is_write_message_cmd()) nbeats = xact.req_num_beats + 1;
@@ -546,6 +575,19 @@ task ualink_upli_orignator_active_common::drive_orig_data_beats(ualink_upli_orig
     offset = b;
     last   = (b == nbeats-1);
     err    = (xact.orig_data_beat_err != 0) ? xact.orig_data_beat_err[offset] : xact.orig_data_error;   // [parity]
+    beat = new();   // [callback]
+    beat.index      = b;
+    beat.data       = data;
+    beat.byte_en    = be;
+    beat.offset     = offset;
+    beat.last       = last;
+    beat.data_error = err;
+    driver.cb_pre_data_beat(xact, beat);
+    data   = beat.data;
+    be     = beat.byte_en;
+    offset = beat.offset;
+    last   = beat.last;
+    err    = beat.data_error;
     `ORIG_DRV_CB.orig_data_port_id <= xact.req_port_id;   // same port as the Request
     `ORIG_DRV_CB.orig_data         <= data;
     `ORIG_DRV_CB.orig_data_byte_en <= be;
@@ -595,7 +637,7 @@ task ualink_upli_orignator_active_common::collect_wr_responses();
       r.wr_rsp_pool            = `ORIG_MON_CB.wr_rsp_pool;
       `uvm_info("UPLI_ORIG_RX", $sformatf("%s received WrRsp Tag=0x%0h Status=%0d",
                 driver.get_full_name(), r.wr_rsp_tag, r.wr_rsp_status), UVM_LOW)
-      driver.rsp_out_ap.write(r);
+      if (driver.cb_post_receive(r)) driver.rsp_out_ap.write(r);   // [callback]
     end
   end
 endtask: collect_wr_responses
@@ -636,7 +678,7 @@ task ualink_upli_orignator_active_common::collect_rd_responses();
         r.rd_rsp_last = 1;
         `uvm_info("UPLI_ORIG_RX", $sformatf("%s received RdRsp Tag=0x%0h Status=%0d with %0d data beat(s)",
                   driver.get_full_name(), r.rd_rsp_tag, r.rd_rsp_status, r.rd_rsp_data.size()), UVM_LOW)
-        driver.rsp_out_ap.write(r);
+        if (driver.cb_post_receive(r)) driver.rsp_out_ap.write(r);   // [callback]
         r = null;
       end
     end
@@ -664,6 +706,7 @@ endtask: track_consumed_credits
 // ==================================================================
 // [parity] One cycle of the wr_rsp credit bus, all four ports, with its parity.
 task ualink_upli_orignator_active_common::drive_wr_rsp_credit_bus(bit [3:0] vld, bit [3:0] pool, bit [1:0] vc[4], bit [1:0] num[4]);
+  if (vld != 0) cb_credit(UPLI_CREDIT_WR_RSP, vld, pool, vc, num);   // [callback]
   `ORIG_DRV_CB.wr_rsp_credit_vld        <= vld;
   `ORIG_DRV_CB.wr_rsp_credit_pool       <= pool;
   `ORIG_DRV_CB.wr_rsp_credit_port0_vc   <= vc[0];
@@ -682,6 +725,7 @@ endtask: drive_wr_rsp_credit_bus
 // ==================================================================
 // [parity] One cycle of the rd_rsp credit bus, all four ports, with its parity.
 task ualink_upli_orignator_active_common::drive_rd_rsp_credit_bus(bit [3:0] vld, bit [3:0] pool, bit [1:0] vc[4], bit [1:0] num[4]);
+  if (vld != 0) cb_credit(UPLI_CREDIT_RD_RSP, vld, pool, vc, num);   // [callback]
   `ORIG_DRV_CB.rd_rsp_credit_vld        <= vld;
   `ORIG_DRV_CB.rd_rsp_credit_pool       <= pool;
   `ORIG_DRV_CB.rd_rsp_credit_port0_vc   <= vc[0];

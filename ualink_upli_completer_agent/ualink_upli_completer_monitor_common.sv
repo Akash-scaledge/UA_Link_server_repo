@@ -91,7 +91,7 @@ task ualink_upli_completer_monitor_common::sample_wr_rsp_channel_signals();
       wr_rsp_h.wr_rsp_pool            = `COMP_MON_CB.wr_rsp_pool;
       wr_rsp_h.wr_rsp_vld_parity      = `COMP_MON_CB.wr_rsp_vld_parity;
       wr_rsp_h.wr_rsp_parity          = `COMP_MON_CB.wr_rsp_parity;
-      completer_monitor.comp_mon_ap.write(wr_rsp_h);
+      completer_monitor.publish(wr_rsp_h);
     end
   end
 endtask: sample_wr_rsp_channel_signals
@@ -124,7 +124,7 @@ task ualink_upli_completer_monitor_common::sample_rd_rsp_channel_signals();
       rd_rsp_h.rd_rsp_parity          = `COMP_MON_CB.rd_rsp_parity;
       rd_rsp_h.rd_rsp_data            = new[1];
       rd_rsp_h.rd_rsp_data[0]         = `COMP_MON_CB.rd_rsp_data;
-      completer_monitor.comp_mon_ap.write(rd_rsp_h);
+      completer_monitor.publish(rd_rsp_h);
     end
   end
 endtask: sample_rd_rsp_channel_signals
@@ -151,7 +151,7 @@ task ualink_upli_completer_monitor_common::sample_req_credit_signals();
       req_credit_h.req_credit_vld_parity = `COMP_MON_CB.req_credit_vld_parity;
       req_credit_h.req_credit_parity     = `COMP_MON_CB.req_credit_parity;
       req_credit_h.req_credit_init_done  = `COMP_MON_CB.req_credit_init_done;
-      completer_monitor.comp_mon_ap.write(req_credit_h);
+      completer_monitor.publish(req_credit_h);
     end
   end
 endtask: sample_req_credit_signals
@@ -178,7 +178,7 @@ task ualink_upli_completer_monitor_common::sample_orig_data_credit_signals();
       orig_data_credit_h.orig_data_credit_vld_parity = `COMP_MON_CB.orig_data_credit_vld_parity;
       orig_data_credit_h.orig_data_credit_parity     = `COMP_MON_CB.orig_data_credit_parity;
       orig_data_credit_h.orig_data_credit_init_done  = `COMP_MON_CB.orig_data_credit_init_done;
-      completer_monitor.comp_mon_ap.write(orig_data_credit_h);
+      completer_monitor.publish(orig_data_credit_h);
     end
   end
 endtask: sample_orig_data_credit_signals

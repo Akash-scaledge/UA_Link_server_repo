@@ -168,7 +168,7 @@ task ualink_upli_completer_common::sample_rd_rsp_channel_credit();
       rd_rsp_credit_h.rd_rsp_credit_vld_parity = `COMP_MON_CB.rd_rsp_credit_vld_parity;
       rd_rsp_credit_h.rd_rsp_credit_parity     = `COMP_MON_CB.rd_rsp_credit_parity;
 
-      if (mon_ap_en) completer_monitor.comp_mon_ap.write(rd_rsp_credit_h);   // [upli-trace] monitor copy only
+      if (mon_ap_en) completer_monitor.publish(rd_rsp_credit_h);   // [upli-trace] monitor copy only
     end
     upli_rd_rsp_channel_credit_init_done = `COMP_MON_CB.rd_rsp_credit_init_done;
     update_credit_init(upli_rd_rsp_channel_credit_init_done, upli_rd_rsp_channel_credit_init_cnt,
@@ -228,7 +228,7 @@ task ualink_upli_completer_common::sample_wr_rsp_channel_credit();
       wr_rsp_credit_h.wr_rsp_credit_vld_parity = `COMP_MON_CB.wr_rsp_credit_vld_parity;
       wr_rsp_credit_h.wr_rsp_credit_parity     = `COMP_MON_CB.wr_rsp_credit_parity;
 
-      if (mon_ap_en) completer_monitor.comp_mon_ap.write(wr_rsp_credit_h);   // [upli-trace] monitor copy only
+      if (mon_ap_en) completer_monitor.publish(wr_rsp_credit_h);   // [upli-trace] monitor copy only
 
     end
     upli_wr_rsp_channel_credit_init_done = `COMP_MON_CB.wr_rsp_credit_init_done;
@@ -268,7 +268,7 @@ task ualink_upli_completer_common::sample_req_channel();
       req_channel_req_h.req_addr_parity      = `COMP_MON_CB.req_addr_parity;
       req_channel_req_h.req_parity           = `COMP_MON_CB.req_parity;
 
-      if (mon_ap_en) completer_monitor.comp_mon_ap.write(req_channel_req_h);   // [upli-trace] monitor copy only
+      if (mon_ap_en) completer_monitor.publish(req_channel_req_h);   // [upli-trace] monitor copy only
     end
   end
 
@@ -300,7 +300,7 @@ task ualink_upli_completer_common::sample_orig_data_channel();
       orig_data_channel_h.orig_data_byte_en_parity = `COMP_MON_CB.orig_data_byte_en_parity;
       orig_data_channel_h.orig_data_fields_parity  = `COMP_MON_CB.orig_data_fields_parity;
 
-      if (mon_ap_en) completer_monitor.comp_mon_ap.write(orig_data_channel_h);   // [upli-trace] monitor copy only
+      if (mon_ap_en) completer_monitor.publish(orig_data_channel_h);   // [upli-trace] monitor copy only
     end
   end
 
