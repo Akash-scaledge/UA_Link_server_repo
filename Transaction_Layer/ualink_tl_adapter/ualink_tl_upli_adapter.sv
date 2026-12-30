@@ -10,6 +10,8 @@
 // ualink_tl_tx_adapter : UPLI -> TL
 //   req_export : complete Requests received by the TL's completer
 //   rsp_export : complete responses received by the TL's originator
+//   The adapters of all ports are connected to the same agents; each takes only what is on
+//   its own port, port_id.
 // ----------------------------------------------------------------------------
 class ualink_tl_tx_adapter extends uvm_component;
 
@@ -19,6 +21,7 @@ class ualink_tl_tx_adapter extends uvm_component;
   uvm_analysis_imp_tl_upli_rsp #(ualink_upli_orignator_transaction, ualink_tl_tx_adapter) rsp_export;
 
   ualink_tl_core core;
+  bit [1:0]      port_id = 0;     // UPLI port of core
 
   function new(string name = "ualink_tl_tx_adapter", uvm_component parent = null);
     super.new(name, parent);
@@ -27,7 +30,9 @@ class ualink_tl_tx_adapter extends uvm_component;
   endfunction
 
   virtual function void write_tl_upli_req(ualink_upli_completer_transaction t);
-    ualink_tl_packet p = ualink_tl_packet::type_id::create("tx_req");
+    ualink_tl_packet p;
+    if (t.req_port_id != port_id) return;
+    p = ualink_tl_packet::type_id::create("tx_req");
     p.kind         = TL_PKT_REQ;
     p.req.cmd      = t.req_cmd;
     p.req.vchan    = t.req_vc;
@@ -61,7 +66,7 @@ class ualink_tl_tx_adapter extends uvm_component;
 
   virtual function void write_tl_upli_rsp(ualink_upli_orignator_transaction t);
     ualink_tl_packet p;
-    if (t.wr_rsp_vld) begin
+    if (t.wr_rsp_vld && t.wr_rsp_port_id == port_id) begin
       p = ualink_tl_packet::type_id::create("tx_wr_rsp");
       p.kind         = TL_PKT_RSP;
       p.rsp.rd_wr    = 0;
@@ -72,7 +77,7 @@ class ualink_tl_tx_adapter extends uvm_component;
       p.rsp.dstaccid = t.wr_rsp_dst_phys_acc_id;
       core.tx_transactor.put(p);
     end
-    if (t.rd_rsp_vld) begin
+    if (t.rd_rsp_vld && t.rd_rsp_port_id == port_id) begin
       p = ualink_tl_packet::type_id::create("tx_rd_rsp");
       if (!(t.rd_rsp_data.size() inside {[1:4]})) begin
         `uvm_error("TL_ADAPTER", $sformatf("RdRsp Tag=0x%0h with %0d data beat(s) dropped", t.rd_rsp_tag, t.rd_rsp_data.size()))
@@ -107,7 +112,7 @@ endclass: ualink_tl_tx_adapter
 //   rsp_ap : responses to be driven by this TL's completer
 //   A packet keeps its receive buffer until it is out on UPLI. The monitors of the
 //   two agents show when that is, and only then its TL credits are released.
-//   Not in a TL field, so set here: port ID 0, AuthTag 0, UPLI Pool bit
+//   Not in a TL field, so set here: port ID (port_id), AuthTag 0, UPLI Pool bit
 //   (cfg.upli_credit_kind).
 // ----------------------------------------------------------------------------
 class ualink_tl_rx_adapter extends uvm_component;
@@ -121,6 +126,7 @@ class ualink_tl_rx_adapter extends uvm_component;
   uvm_analysis_port #(ualink_upli_orignator_transaction) rsp_ap;
 
   ualink_tl_core core;
+  bit [1:0]      port_id = 0;     // UPLI port of core
 
   protected ualink_tl_packet req_wait[$], wr_rsp_wait[$], rd_rsp_wait[$];   // not yet out on UPLI
   protected bit toggle;
@@ -163,6 +169,7 @@ class ualink_tl_rx_adapter extends uvm_component;
     if (!p.is_rsp()) begin
       c = ualink_upli_completer_transaction::type_id::create("rx_req");
       c.req_vld             = 1;
+      c.req_port_id         = port_id;
       c.req_cmd             = upli_reqcmd_e'(p.req.cmd);
       c.req_vc              = p.req.vchan;
       c.req_pool            = pool;
@@ -177,6 +184,7 @@ class ualink_tl_rx_adapter extends uvm_component;
       c.req_num_beats       = p.req.numbeats;
       if (p.data_beats() > 0) begin
         c.orig_data_vld      = 1;
+        c.orig_data_port_id  = port_id;
         c.orig_data_vc       = p.req.vchan;
         c.orig_data_pool     = pool;
         c.orig_data          = p.data;
@@ -191,6 +199,7 @@ class ualink_tl_rx_adapter extends uvm_component;
     o = ualink_upli_orignator_transaction::type_id::create("rx_rsp");
     if (!p.rsp.rd_wr) begin
       o.wr_rsp_vld             = 1;
+      o.wr_rsp_port_id         = port_id;
       o.wr_rsp_vc              = p.rsp.vchan;
       o.wr_rsp_pool            = pool;
       o.wr_rsp_tag             = p.rsp.tag;
@@ -201,6 +210,7 @@ class ualink_tl_rx_adapter extends uvm_component;
     end
     else begin
       o.rd_rsp_vld             = 1;
+      o.rd_rsp_port_id         = port_id;
       o.rd_rsp_vc              = p.rsp.vchan;
       o.rd_rsp_pool            = pool;
       o.rd_rsp_tag             = p.rsp.tag;
@@ -219,15 +229,15 @@ class ualink_tl_rx_adapter extends uvm_component;
   endfunction
 
   // Request side: a Request without data is out with ReqVld, one with data with its
-  // last OrigData beat. The driver sends one Request at a time, in order.
+  // last OrigData beat. The driver sends one Request at a time per port, in order.
   virtual function void write_tl_orig_mon(ualink_upli_orignator_transaction t);
-    if (t.req_vld && !t.req_cmd[5]) out_on_upli(req_wait);
-    if (t.orig_data_vld && t.orig_data_last) out_on_upli(req_wait);
+    if (t.req_vld && t.req_port_id == port_id && !t.req_cmd[5]) out_on_upli(req_wait);
+    if (t.orig_data_vld && t.orig_data_port_id == port_id && t.orig_data_last) out_on_upli(req_wait);
   endfunction
 
   virtual function void write_tl_comp_mon(ualink_upli_completer_transaction t);
-    if (t.wr_rsp_vld) out_on_upli(wr_rsp_wait);
-    if (t.rd_rsp_vld && t.rd_rsp_last) out_on_upli(rd_rsp_wait);
+    if (t.wr_rsp_vld && t.wr_rsp_port_id == port_id) out_on_upli(wr_rsp_wait);
+    if (t.rd_rsp_vld && t.rd_rsp_port_id == port_id && t.rd_rsp_last) out_on_upli(rd_rsp_wait);
   endfunction
 
   protected function void out_on_upli(ref ualink_tl_packet q[$]);

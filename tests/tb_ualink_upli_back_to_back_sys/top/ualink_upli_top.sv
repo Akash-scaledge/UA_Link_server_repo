@@ -88,6 +88,23 @@ module ualink_upli_top;
     .upli_if     (upli_if_b)
   );
 
+  // [sys-cfg] Stations 1 and up of accelerators A and B. The interfaces of station 0 are
+  // upli_if and upli_if_b above. The number is a compile time limit, UALINK_MAX_STN; the
+  // config says how many of them a run uses.
+  genvar s;
+  generate
+    for (s = 1; s < `UALINK_MAX_STN; s++) begin : gen_stn
+      ualink_upli_interface upli_if_a (.upli_clk(upli_clk), .upli_resetn(upli_resetn));
+      upli_hdl_wrapper      u_wrapper_a (.upli_if(upli_if_a));
+      ualink_upli_interface upli_if_b (.upli_clk(upli_clk), .upli_resetn(upli_resetn));
+      upli_hdl_wrapper      u_wrapper_b (.upli_if(upli_if_b));
+      initial begin
+        uvm_config_db#(virtual ualink_upli_interface)::set(null, "*", $sformatf("upli_vif_s%0d", s), upli_if_a);
+        uvm_config_db#(virtual ualink_upli_interface)::set(null, "*", $sformatf("upli_vif_b_s%0d", s), upli_if_b);
+      end
+    end
+  endgenerate
+
   // --------------------------------------------------------------------------
   // UVM Config DB
   // --------------------------------------------------------------------------

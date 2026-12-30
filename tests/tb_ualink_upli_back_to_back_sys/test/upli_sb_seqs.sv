@@ -6,9 +6,12 @@
 //   window, queued back to back (many outstanding), so the scoreboard sees
 //   overlapping writes, partial byte enables and reads of every age.
 //   Each request gets its own tag: tag_base, tag_base+1, ... (mod 2048).
-//   Port 0, VC 0 (or random, rand_vc), Pool credit (or random, rand_pool), 64-byte
+//   Port port_id, VC 0 (or random, rand_vc), Pool credit (or random, rand_pool), 64-byte
 //   aligned addresses (Reads: dw_rd_pct), 1..4 beats.
 //   [spec-fix] No request crosses a 256-byte boundary. base_addr: 256-byte aligned.
+//   [ports] region_stride: distance of the 256-byte regions of the window. All Requests to
+//   one region must use one port (spec 2.7.9); with 256 * number of ports the sequences of
+//   all ports can share one window, see ualink_system_config.route().
 // ----------------------------------------------------------------------------
 class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction);
 
@@ -23,6 +26,9 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
   bit          rand_vc     = 0;     // [credit-init] 1 = random ReqVC per request, 0 = VC 0
   bit          rand_pool   = 0;     // [spec-fix] 1 = Pool or VC credit at random, 0 = Pool credit
   int unsigned dw_rd_pct   = 0;     // [spec-fix] % of Reads with any DW address and length in their 256-byte block
+
+  bit [1:0]    port_id       = 0;     // [ports]
+  int unsigned region_stride = 256;
 
   int unsigned n_wr, n_rd;
 
@@ -42,7 +48,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
       nb      = $urandom_range(4, 1);
       if (nb > num_blocks) nb = num_blocks;
       blk     = $urandom_range(num_blocks - nb, 0);
-      addr    = base_addr + 64 * blk;
+      addr    = base_addr + region_stride * (blk / 4) + 64 * (blk % 4);   // [ports]
       // [spec-fix] move it down so that it ends inside its 256-byte block
       if (addr[7:6] + nb > 4) addr = addr - 64 * (addr[7:6] + nb - 4);
       ndw     = 16 * nb;
@@ -64,7 +70,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
               req_vld                  == 1;
               req_cmd                  == UPLI_CMD_WRITE;
               req_tag                  == local::tag;
-              req_port_id              == 0;
+              req_port_id              == local::port_id;
               req_vc                   == local::vc;
               req_pool                 == local::pool;
               req_addr                 == local::addr;
@@ -72,7 +78,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
               req_len                  == local::nb*16 - 1;
               req_attr                 == 8'h00;
               orig_data_vld            == 1;
-              orig_data_port_id        == 0;
+              orig_data_port_id        == local::port_id;
               orig_data_vc             == local::vc;
               orig_data_pool           == local::pool;
               orig_data_error          == 0;
@@ -87,7 +93,7 @@ class upli_sb_rand_seq extends uvm_sequence #(ualink_upli_orignator_transaction)
               req_vld                  == 1;
               req_cmd                  == UPLI_CMD_READ;
               req_tag                  == local::tag;
-              req_port_id              == 0;
+              req_port_id              == local::port_id;
               req_vc                   == local::vc;
               req_pool                 == local::pool;
               req_addr                 == local::addr;

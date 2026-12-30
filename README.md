@@ -53,6 +53,8 @@ UALINK/
 │   ├── ualink_upli_config.sv              per-agent config (widths, credits, bifurcation)
 │   ├── ualink_upli_env_config.sv          env config: number of agents, vif, per-agent configs
 │   ├── ualink_upli_common.sv              credit counters / handshake flags shared by agents
+│   ├── ualink_system_config.sv            the whole setup: devices, stations, ports <!-- [sys-cfg] -->
+│   ├── ualink_device/station/port_config.sv, ualink_system_types.sv   its parts
 │   └── ualink_tl_transaction.sv           TL flit / half-flit item
 ├── ualink_upli_orignator_agent/           agent, driver, monitor, sequencer, *_common classes
 ├── ualink_upli_completer_agent/           agent, driver, monitor, sequencer, *_common classes
@@ -69,7 +71,7 @@ UALINK/
     ├── top/ualink_upli_top.sv             clock, reset, interface, run_test()
     ├── hdl/ualink_upli_hdl_wrapper.sv     wires originator[i] <-> completer[i]
     ├── pkg/ualink_upli_env_pkg.sv         test package: includes env, sequences, tests
-    ├── env/                               ualink_upli_basic_env, ualink_upli_cust_config
+    ├── env/                               ualink_upli_basic_env and its parts (device, station, link)
     ├── test/                              tests and sequences
     └── sim/Makefile                       compile / run / waves
 ```
@@ -88,21 +90,40 @@ over two links (see [TL FLIT path](#tl-flit-path-)), through a DL endpoint below
 
 ```
  ualink_upli_top
- ├── upli_if   + u_upli_hdl_wrapper     Accelerator A  (config_db "upli_vif")
- └── upli_if_b + u_upli_hdl_wrapper_b   Accelerator B  (config_db "upli_vif_b")
+ ├── upli_if   + u_upli_hdl_wrapper     Accelerator A, station 0  (config_db "upli_vif")
+ ├── upli_if_b + u_upli_hdl_wrapper_b   Accelerator B, station 0  (config_db "upli_vif_b")
+ └── gen_stn[1]                         station 1 of A and B      ("upli_vif_s1", "upli_vif_b_s1")
      each: upli_orignator_interface[0..1] <-> upli_completer_interface[0..1]
 
  uvm_test_top
- └── m_env (ualink_upli_basic_env)
-     ├── upli_env    A application: upli_orignator_agent_0 (A0), upli_completer_agent_0 (A1)
-     ├── tl_env      TL-A:          tl_rx_agent (completer, A0), tl_tx_agent (originator, A1)
-     ├── tl_env_b    TL-B:          tl_rx_agent (completer, B0), tl_tx_agent (originator, B1)
-     ├── upli_env_b  B application: upli_orignator_agent_0 (B0), upli_completer_agent_0 (B1)
-     ├── tl_link_a2b, tl_link_b2a   FLITs between TL-A and TL-B
-     ├── dl_a, dl_b                 DL endpoints below TL-A and TL-B
-     ├── pl_a2b, pl_b2a             links between dl_a and dl_b, in place of the PL
-     └── a2b_req_fifo, b2a_rsp_fifo, b2a_req_fifo, a2b_rsp_fifo  (received by a TL, to be driven on UPLI)
+ └── m_env (ualink_upli_basic_env)      built from ualink_system_config, see section 7
+     ├── acc_0 (ualink_device_env)      Accelerator A, ID 0x00A
+     │   ├── stn_0 (ualink_station_env)
+     │   │   ├── upli_env   application: upli_orignator_agent_0 (A0), upli_completer_agent_0 (A1)
+     │   │   ├── tl_env     TL-A:        tl_rx_agent (completer, A0), tl_tx_agent (originator, A1),
+     │   │   │                           and for each port a TL core with its adapters
+     │   │   ├── dl_0..dl_3              DL endpoint of each port
+     │   │   ├── tdm_app, tdm_tl         check the turns of the ports on links A0 and A1
+     │   │   └── req_fifo, rsp_fifo      received by TL-A, to be driven on UPLI
+     │   └── stn_1 (ualink_station_env)  the same parts
+     ├── acc_1 (ualink_device_env)      Accelerator B, ID 0x00B, the same parts with links B0 and B1
+     ├── one ualink_port_link per port and direction, 16 in all, each with
+     │   ├── tl_link_*                  FLITs from the sending TL, compared after the DL
+     │   ├── pl_*                       link between the DLs, in place of the PL
+     │   └── dl_log_*                   DL Flit log, for example dl_from_acc00A_s0p0.log
+     └── one scoreboard per direction and station
 ```
+
+This is the default setup: **2 stations with 4 ports (x1) each, so 8 ports per accelerator**. Port *p* of
+station *s* of A is linked to port *p* of station *s* of B. The ports of a station share its UPLI bus and
+take turns, one clock each (TDM, spec 2.5); each port has its own credits, TL, DL and link. All
+stations of an accelerator use its one memory. Section 7 says how to change the setup. <!-- [ports] -->
+
+`m_env` has short names for station 0, port 0: `upli_env`, `tl_env`, `dl_a` and `upli_env_b`,
+`tl_env_b`, `dl_b` for A and B, `tl_link_a2b`, `pl_a2b`, `dl_log_a2b` with their `_b2a` partners, and the
+scoreboards `sb_a2b` and `sb_b2a`. The tests and the text below use them. For the other ports use
+`m_env.acc[a].stn[s]`, `m_env.link_of(a, s, p)` (the link that A or B sends on) and `m_env.sb[a][s]`.
+The tests for one port run on station 0, port 0. All are set in `connect_phase`. <!-- [sys-cfg] -->
 
 | Link | Originator side | Completer side | Carries |
 |---|---|---|---|
@@ -123,7 +144,7 @@ A app originator <--A0-- TL-A completer <==FLITs, tl_link_b2a== TL-B originator 
 - A TL originator collects each WrRsp and each complete RdRsp burst and writes it to
   `orig_driver.rsp_out_ap`.
 - `ualink_p2p_fwd_req_seq` / `ualink_p2p_fwd_rsp_seq` (in `env/ualink_p2p_fwd_seqs.sv`) run in
-  `m_env.run_phase` and drive what a TL received from its peer on that TL's sequencers.
+  the `run_phase` of each station and drive what a TL received from its peer on that TL's sequencers.
 - A completer with `auto_response = 1` answers every request: Read/AtomicR → RdRsp with data,
   everything else → WrRsp; status OKAY, tag echoed.
 
@@ -145,7 +166,7 @@ link -> RX transactor -> codecs -> packet -> rx_adapter -> UPLI item -> driver
 | `ualink_tl_rx_flit_transactor` | works out what each half-flit is, rebuilds packets, reports illegal FLITs (`TL_RX`) |
 | `ualink_tl_credit_mgr` | TL flow control (`TL_FC`) |
 | `ualink_tl_core` | TX + RX + flow control of one TL |
-| `ualink_tl_link` | gives the FLITs to the DL, compares what comes back, delivers one FLIT per clock, in order; writes `tl_A2B.log` / `tl_B2A.log` |
+| `ualink_tl_link` | gives the FLITs to the DL, compares what comes back, delivers one FLIT per clock, in order; writes `tl_from_acc<ID>_s<station>p<port>.log` |
 | `ualink_tl_tx_adapter`, `ualink_tl_rx_adapter` | UPLI items to packets and back (`TL_ADAPTER`) |
 
 **Supported:** uncompressed Read, Write, WriteFull, UPLI Write Message, AtomicR, AtomicNR and their
@@ -187,7 +208,7 @@ TL-B -> tl_link_b2a -> dl_b -> pl_b2a -> dl_a -> tl_link_b2a -> TL-A
 ```
 
 `ualink_upli_basic_env` creates and connects the DL itself, so every test goes through it. Both ends
-run with link level replay (`dl_cfg.llr_enable = 1`, DL Release 2). A UPLI reset also restarts the DL.
+run with link level replay (`dl_cfg.llr_enable = 1` in each port config, DL Release 2). A UPLI reset also restarts the DL.
 
 - `tl_link_*` compares every FLIT that leaves the DL with the FLIT the TL sent (`TL_DL` error).
 - `m_env` keeps the run phase open until the last FLITs have arrived (20 us at most), then checks that
@@ -223,8 +244,8 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
 1. **Reset** — `upli_resetn` low for 100 ns, de-asserted on a clock edge.
 2. **Connection handshake** (spec 4.3) — `OrigClkReq`→`CompClkAck` and `CompClkReq`→`OrigClkAck`;
    no beat or credit moves until all four are high.
-3. **Initial credits** (spec 2.6) — the completer releases Request and OrigData credits on port 0,
-   first Pool credits, then VC credits <!-- [spec-fix] --> (up to 4 per cycle, `*Num` = value+1), and then asserts `*CreditInitDone[0]`.
+3. **Initial credits** (spec 2.6) — the completer releases Request and OrigData credits on every port,
+   first Pool credits, then VC credits <!-- [spec-fix] --> (up to 4 per cycle, `*Num` = value+1), and then asserts `*CreditInitDone` of that port.
    A sender waits, per port and per channel, until `*CreditInitDone` was high for
    `cfg.credit_init_done_cycles` clocks in a row (default 2; the spec asks for more than 1), then
    ignores the signal until reset. A Read waits for the Request channel; a Write/Atomic for Request
@@ -233,12 +254,12 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
    a Write/Write Message/Atomic needs 1 Request credit + `ReqNumBeats+1` OrigData credits.
    `ReqAuthTag` (and the AuthTags of the responses) is driven as 0, also between beats, unless
    `cfg.auth_active = 1`. <!-- [spec-fix] -->
-5. **OrigData** — beat 0 in the same cycle as `ReqVld`, remaining beats back to back,
+5. **OrigData** — beat 0 in the same cycle as `ReqVld`, the other beats in the next turns of its port,
    `OrigDataOffset` 0,1,2,3 and `OrigDataLast` on the final beat. Every command with `ReqCmd[5] = 1`
    has data, Write Messages too; one given no `orig_data` is sent with all-zero beats. <!-- [spec-fix] -->
-6. **Response credits** — each originator releases WrRsp and RdRsp credits (Pool, then VC) on port 0 and asserts
-   `WrRspCreditInitDone[0]` / `RdRspCreditInitDone[0]`.
-7. **Responses** — a completer drives WrRsp (1 beat, 1 credit) and RdRsp (all beats back to back,
+6. **Response credits** — each originator releases WrRsp and RdRsp credits (Pool, then VC) on every port and asserts
+   `WrRspCreditInitDone` / `RdRspCreditInitDone` of that port.
+7. **Responses** — a completer drives WrRsp (1 beat, 1 credit) and RdRsp (all beats in turns of its port, without a gap,
    `RdRspOffset`, `RdRspLast`, one credit per beat).
    <!-- [spec-fix] --> A Read gets one RdRsp beat per 64-byte block it touches (spec 2.8): 8 bytes at
    address 60 are 2 beats. AtomicR gets 1. A Write Message is answered as its type in `ReqMetaData`
@@ -248,25 +269,27 @@ Each agent is a thin UVM shell; the protocol logic is in plain classes handed to
    Each beat uses a Pool credit or a VC credit of its own VC, and `WrRspPool` / `RdRspPool` says which.
    The Pool bit of the response (with `auto_response`: that of the Request) is the kind used first;
    the other kind is used when it runs out.
-8. **Memory model** <!-- [mem-model] --> — each completer config has a byte-addressed memory,
-   `cfg.mem` (`ualink_upli_mem_model`, `bit [7:0] mem[bit [63:0]]`). With `auto_response = 1`
+8. **Memory model** <!-- [mem-model] --> — each accelerator has one byte-addressed memory. It is
+   `m_sys_cfg.mem[<accelerator ID>]`, for example `m_sys_cfg.mem['h00B]`, and `cfg.mem` of its completers (`ualink_upli_mem_model`, `bit [7:0] mem[bit [63:0]]`). With `auto_response = 1`
    a Write/WriteFull stores every OrigData byte whose byte enable is 1 at
    `(ReqAddr & ~63) + 64*beat + byte`, and a Read/AtomicR returns RdRsp data from the same
    addresses. A byte that was never written returns `mem.fill_byte` (0xA5), or a random byte
    with `mem.fill_random = 1`, and the RdRsp entry in the transaction log gets a `-- MEM:` line.
    Tests and scoreboards can peek or poke it: `m_cfg_b.comp_cfg[0].mem.read_byte(addr, written)`,
    `write_byte(addr, data)`, `num_bytes()`, `clear()`.
-9. **Scoreboard** <!-- [upli-sb] --> — `ualink_upli_env/ualink_upli_scoreboard.sv`, one per direction
-   in `ualink_upli_basic_env`: `sb_a2b` (A's requests: A0 → B1, B's memory) and `sb_b2a`
+9. **Scoreboard** <!-- [upli-sb] --> — `ualink_upli_env/ualink_upli_scoreboard.sv`, one per direction and
+   station in `ualink_upli_basic_env`; for station 0: `sb_a2b` (A's requests: A0 → B1, B's memory) and `sb_b2a`
    (B's requests: B0 → A1, A's memory). Each gets the requester link from the app originator
    monitor and the target link from the peer app completer monitor. It is always on and checks:
+   - **Accelerator IDs and ports**: each Request carries the IDs of the config, and all Requests to one
+     256-byte region use the same port (spec 2.7.9). Tags are kept per port. <!-- [ports] -->
    - **Tags and responses**, on each link: every Request gets exactly one response with its tag
      (a response with no outstanding request of that tag is an error, so a second response is
      caught); Read/AtomicR get a RdRsp, everything else a WrRsp (a Write Message as its type says);
      no Read or Write crosses a 256-byte boundary <!-- [spec-fix] -->; RdRsp beat count (64-byte blocks touched), `RdRspOffset`, `RdRspLast`, `RdRspNumBeats`; OrigData beat count, offset and last;
      status OKAY; no data error; response Src/Dst IDs are the request's Dst/Src.
    - **Forwarding**: each Request on the target link equals the one sent on the requester link
-     (command, address, length, beats, `ReqMetaData`, byte enables, enabled data bytes).
+     (command, accelerator IDs, address, length, beats, `ReqMetaData`, byte enables, enabled data bytes).
      The bytes of a poisoned beat are not compared: the TL replaces them (spec 5.3). <!-- [tl-flit] -->
    - **Data integrity**: a reference memory takes each Write's enabled bytes (requester's data)
      when the Write reaches the target, in the target's order. When a Read reaches the target its
@@ -332,17 +355,20 @@ It is always on: no plusarg or make variable is needed.
 
 #### Where it is written
 
-Two files in the folder `simv` runs in (`tests/tb_ualink_upli_back_to_back_sys/sim/`), overwritten
-by each run (`make clean` deletes them):
+One file per UPLI link, in the folder `simv` runs in (`tests/tb_ualink_upli_back_to_back_sys/sim/`),
+overwritten by each run (`make clean` deletes them). Each accelerator has two UPLI links per station, and the
+file name says which one it is: `acc<ID>_s<station>_orig<APP|TL>.log`.
 
-| File | Links in it | What you see |
-|---|---|---|
-| `upli_A2B.log` | A0 (AppA → TL-A), B1 (TL-B → AppB) | requests made by accelerator **A**, and B's responses to them |
-| `upli_B2A.log` | B0 (AppB → TL-B), A1 (TL-A → AppA) | requests made by accelerator **B**, and A's responses to them |
+| File | Link | Originator | Completer | What you see |
+|---|---|---|---|---|
+| `acc00A_s0_origAPP.log` | A0 | A's application | TL-A | requests that A makes, and the responses A gets |
+| `acc00B_s0_origTL.log` | B1 | TL-B | B's application | the same requests when they reach B, and B's answers |
+| `acc00B_s0_origAPP.log` | B0 | B's application | TL-B | requests that B makes, and the responses B gets |
+| `acc00A_s0_origTL.log` | A1 | TL-A | A's application | the same requests when they reach A, and A's answers |
 
-A request is logged once per link it crosses, with the same tag: A's Read appears on **A0**, then on
-**B1**; B's RdRsp appears on **B1**, then on **A0**. Each file starts with a HOW TO READ block and
-the list of links in it, then the column header.
+Station 1 has the same four files with `s1`. A request is in two files, with the same tag: A's Read is in
+`acc00A..origAPP`, then in `acc00B..origTL`; its RdRsp is in the second one first. Each file
+starts with a HOW TO READ block, then the column header.
 
 #### Layout
 
@@ -352,24 +378,24 @@ line) and are followed by a blank line.
 Example (values made up):
 
 ```
-Link        Time(ns) Dir         Type        Tag  Cmd/Status        Address         Bytes Beats P VC   CrdLeft           Lat(ns)  Data (hex)
+Link        Time(ns) Dir Type        Tag  Cmd/Status        Address         Bytes Beats P VC   CrdLeft           Lat(ns)  Data (hex)
 ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-A0           150.000 TL-A->AppA  CreditInit       Req +2                                        0 pool Req:2
-A0           150.000 TL-A->AppA  CreditInit       Dat +2                                        0 pool Dat:2
-A0           200.000 AppA->TL-A  Request     01a  READ              000000000001000    64     - 0 pool Req:1
-A0           210.000 AppA->TL-A  Request     01b  WRITE             000000000002000   128     2 0 pool Req:0 Dat:0                (D0) 03020100 07060504 0b0a0908 0f0e0d0c  be=ffff
-                                                                                                                                       13121110 17161514 1b1a1918 1f1e1d1c  be=ffff
-                                                                                                                                       23222120 27262524 2b2a2928 2f2e2d2c  be=ffff
-                                                                                                                                       33323130 37363534 3b3a3938 3f3e3d3c  be=ffff
-                                                                                                                                  (D1) 43424140 47464544 4b4a4948 4f4e4d4c  be=ffff
-                                                                                                                                       ...  (3 more rows)
+A0           150.000 RX  CreditInit       Req +2                                        0 pool Req:2
+A0           150.000 RX  CreditInit       Dat +2                                        0 pool Dat:2
+A0           200.000 TX  Request     01a  READ              000000000001000    64     - 0 pool Req:1
+A0           210.000 TX  Request     01b  WRITE             000000000002000   128     2 0 pool Req:0 Dat:0                (D0) 03020100 07060504 0b0a0908 0f0e0d0c  be=ffff
+                                                                                                                               13121110 17161514 1b1a1918 1f1e1d1c  be=ffff
+                                                                                                                               23222120 27262524 2b2a2928 2f2e2d2c  be=ffff
+                                                                                                                               33323130 37363534 3b3a3938 3f3e3d3c  be=ffff
+                                                                                                                          (D1) 43424140 47464544 4b4a4948 4f4e4d4c  be=ffff
+                                                                                                                               ...  (3 more rows)
 
-A0           230.000 TL-A->AppA  CreditRet        Req +1                                        0 pool Req:1
-A0           320.000 TL-A->AppA  RdRsp       01a  OKAY (READ)       000000000001000    64     1 0 pool RdRsp:0           120.000  (D0) 00000000 00000000 00000000 00000000
-                                                                                                                                       ...  (3 more rows)
+A0           230.000 RX  CreditRet        Req +1                                        0 pool Req:1
+A0           320.000 RX  RdRsp       01a  OKAY (READ)       000000000001000    64     1 0 pool RdRsp:0           120.000  (D0) 00000000 00000000 00000000 00000000
+                                                                                                                               ...  (3 more rows)
 
-A0           330.000 AppA->TL-A  CreditRet        RdRsp +1                                      0 pool RdRsp:1
-A0           400.000 TL-A->AppA  WrRsp       01b  OKAY (WRITE)      000000000002000   128     - 0 pool WrRsp:0           190.000
+A0           330.000 TX  CreditRet        RdRsp +1                                      0 pool RdRsp:1
+A0           400.000 RX  WrRsp       01b  OKAY (WRITE)      000000000002000   128     - 0 pool WrRsp:0           190.000
 ```
 
 #### Columns
@@ -377,15 +403,15 @@ A0           400.000 TL-A->AppA  WrRsp       01b  OKAY (WRITE)      000000000002
 | Column | Meaning |
 |---|---|
 | `Link` | link the transaction was seen on: `A0`, `A1`, `B0`, `B1` (table above) |
-| `Time(ns)` | time of the transaction in ns: the cycle of the Request (UPLI is parallel, so all request fields are sent in one cycle) or of the first beat of a response. Write data starts in the Request's cycle and follows one beat per cycle |
-| `Dir` | sender → receiver: `AppA`, `AppB` = application agents, `TL-A`, `TL-B` = transaction layers |
+| `Time(ns)` | time of the transaction in ns: the cycle of the Request (UPLI is parallel, so all request fields are sent in one cycle) or of the first beat of a response. Write data starts in the Request's cycle and follows in the next turns of its port: one beat every 4 cycles with 4 ports |
+| `Dir` | seen from the originator of the link: `TX` = it sends (Request with write data, WrRsp and RdRsp credits), `RX` = it receives (WrRsp, RdRsp, Request and write data credits) |
 | `Type` | `Request` = Request plus all its OrigData (write data) beats; `WrRsp` = write response; `RdRsp` = read response with all its data beats; `CreditInit` = initial credits (sent before `*CreditInitDone`); `CreditRet` = credits given back after the receiver took a beat |
 | `Tag` | request tag, hex. A response carries the tag of its request |
 | `Cmd/Status` | Request: command (`READ`, `WRITE`, `WRITE_FULL`, `WRITE_MESSAGE`, `ATOMIC_RETURN`, `ATOMIC_NO_RETURN`, else `CMD_0x..`). WrRsp / RdRsp: status (`OKAY`, else `ERR_0x..`) and, in brackets, the command of the request it answers. Credit lines: which credits and how many, e.g. `Req +1` |
 | `Address` | request address, hex. Responses repeat the address of their request |
 | `Bytes` | request size in bytes = (`ReqLen`+1) × 4 |
 | `Beats` | number of 64-byte data beats (`-` = no data) |
-| `P` | UPLI port number. Always `0` today: the VIP supports a single port (X4_1) only |
+| `P` | UPLI port number. `0`..`3` with 4 ports per station |
 | `VC` | which credit the transaction used: `pool` = shared pool credit, `vc<n>` = credit of virtual channel *n*. |
 | `CrdLeft` | credits the **sender** has left after this transaction, per channel: `Req` = request credits, `Dat` = OrigData credits, `WrRsp`, `RdRsp`. On a credit line: the balance after the new credits were added |
 | `Lat(ns)` | responses only: time from the Request to the response's last beat, on this link |
@@ -407,7 +433,7 @@ for credits.
 #### Problems
 
 A line starting with `**` under an entry reports a problem with that entry
-(`grep -F '**' upli_*.log` lists them all):
+(`grep -F '**' acc*.log` lists them all):
 
 | Text | Meaning |
 |---|---|
@@ -434,17 +460,17 @@ has outstanding requests or problems, the main sim log also gets a `UPLI_TRACE` 
 #### Useful commands
 
 ```bash
-grep '^A0 ' upli_A2B.log                # one link
-grep -v Credit upli_A2B.log             # traffic only, no credit lines
-grep ' 01a ' upli_*.log                 # follow tag 0x01a through every hop
-grep -F '**' upli_*.log                 # every problem
-grep -A20 'Summary' upli_*.log          # the summaries
+grep ' TX ' acc00A_s0_origAPP.log     # what A's application sends
+grep -v Credit acc00A_s0_origAPP.log  # traffic only, no credit lines
+grep ' 01a ' acc*.log                  # follow tag 0x01a through every hop
+grep -F '**' acc*.log                  # every problem
+grep -A20 'Summary' acc*.log           # the summaries
 ```
 
 #### How it is built
 
-`ualink_upli_env/ualink_upli_txn_logger.sv` is a passive `uvm_subscriber`. `ualink_upli_basic_env`
-creates four of them (`trace_a0`, `trace_a1`, `trace_b0`, `trace_b1`) and connects each to its link's
+`ualink_upli_env/ualink_upli_txn_logger.sv` is a passive `uvm_subscriber`. `ualink_station_env`
+creates two per station (`trace_app` for link 0, `trace_tl` for link 1) and connects each to its link's
 originator monitor (`orig_monitor.orig_mon_ap`), which samples all eight channels of the link.
 No driver or monitor behaviour changes.
 
@@ -455,14 +481,15 @@ always complete: every flit, NOP Flits too, with its payload. There is no switch
 
 | File | What you see |
 |---|---|
-| `dl_A2B.log` | the DL Flits from DL-A to DL-B, and the link state of both ends |
-| `dl_B2A.log` | the DL Flits from DL-B to DL-A, and the link state of both ends |
+| `dl_from_acc00A_s0p0.log` | the DL Flits from DL-A to DL-B on station 0, port 0, and the link state of both ends |
+| `dl_from_acc00B_s0p0.log` | the DL Flits from DL-B to DL-A on station 0, port 0, and the link state of both ends |
+| `..._s<station>p<port>.log` | the same for each other port |
 
 The columns follow a PCIe link log. One entry per 640-byte DL Flit, in the order of sending: start and end
 time, `Payload` / `Replay` / `NOP`, full sequence number, header (`Explicit`, `Ack`, `ReplayReq`) with
 its number, the raw headers in row `(H)`, the payload in rows `(D)` with 4 dwords each, the CRC, and
 the status (`ACCEPTED`, `OK`, `CRC ERROR`, `DROPPED`, `LOST`). The TL Flit numbers are the `FLIT`
-numbers of `tl_A2B.log` / `tl_B2A.log`. Each file starts with a HOW TO READ block and ends with a
+numbers of `tl_from_acc<ID>_s<station>p<port>.log`, which has the TL FLITs of the same port. Each file starts with a HOW TO READ block and ends with a
 summary. Example, a CRC error and its replay:
 
 ```
@@ -487,14 +514,14 @@ A->B        608.000       624.000  Replay       5  Explicit     -  6            
 ```
 
 ```bash
-grep -v NOP dl_A2B.log                  # no NOP Flits
+grep -v NOP dl_from_acc00A_s0p0.log     # no NOP Flits
 grep -F '**' dl_*.log                   # every problem on the link
 make run UVM_TEST=ualink_tl_flit_test SIM_ARGS=+DL_CORRUPT_FLIT=5    # the example above
 ```
 
 `Data_Link_Layer/ualink_dl_env/ualink_dl_flit_logger.sv` only listens: to the DL transmitter, the output of the
 link, the accepted flits of the receiver and `link_status_ap`. `ualink_upli_basic_env` creates one per
-direction (`dl_log_a2b`, `dl_log_b2a`).
+port and direction (`dl_log_a2b`, `dl_log_b2a` for station 0, port 0).
 
 ### Parity <!-- [parity] -->
 
@@ -663,6 +690,8 @@ B1 (`rd_rsp_tag` / `wr_rsp_tag`), then A0 (`rd_rsp_tag` / `wr_rsp_tag`).
 | `upli_bidir_test` | `upli_sb_rand_seq` on A's and B's originator | A and B send at the same time, with the same tags and addresses in both directions, so a transaction that goes the wrong way gives wrong data. Both scoreboards and all four links are checked, and that the two directions overlapped in time (plusargs as `upli_b2a_test`) <!-- [b2a] --> |
 | `ualink_tl_flit_test` | `upli_mem_wr_seq` + `upli_mem_rd_seq` | 64-byte Write and Read at 0x1000, A → B and B → A: number and every bit of the FLITs <!-- [tl-flit] --> |
 | `ualink_tl_bidir_rand_test` | `upli_sb_rand_seq` on both sides | random traffic in both directions at once with few TL credits; all credits back at the end (`+NUM_TXNS=<n>`, default 200). `+TL_CORRUPT_FLIT=<n> +TL_CORRUPT_BIT=<b>`, `+TL_DROP_FLIT=<n>` and `+TL_DROP_CREDIT=1` must make it FAIL (inverting a data byte whose byte enable is 0 does no harm) |
+| `ualink_sys_config_test` | `upli_sb_rand_seq` | `ualink_system_config` accepts the default setup and rejects wrong or not yet implemented values; then random traffic A → B with other accelerator IDs, 1 station of 2 ports, 100G lanes, a longer link A → B and CRC errors only from B to A <!-- [sys-cfg] --> |
+| `ualink_multi_port_test` | `upli_sb_rand_seq` on every port | Random Writes and Reads on all 8 ports of both accelerators at once (`+NUM_TXNS=<n>` per port, default 32). Every Request is answered, every port carried its share, and the bursts of different ports overlapped on UPLI. `+NUM_STATIONS=<n> +NUM_PORTS=<n>` for another setup. `+WRONG_PORT=1` sends the traffic of one port to regions of another: that run must FAIL with `PORT OF REGION` errors <!-- [ports] --> |
 | `ualink_tl_control_codec_test`, `ualink_tl_data_codec_test` | none | fields against the bit positions of the spec tables; half-flits, byte enable placement, poison |
 | `ualink_tl_rx_unpack_test` | none | hand-made FLITs: several fields per control half, swapped last half, messages, poison (spec tables 5-13, 5-14), illegal FLITs |
 | `ualink_tl_adapter_test` | none | every UPLI field survives UPLI → FLITs → UPLI, for all commands |
@@ -701,7 +730,7 @@ class upli_my_seq extends uvm_sequence #(ualink_upli_orignator_transaction);
       if (!req.randomize() with {
             req_vld       == 1;
             req_cmd       == UPLI_CMD_READ;   // see ualink_upli_enum_pkg
-            req_port_id   == 0;               // only port 0 has credits today
+            req_port_id   == 0;               // 0..3, the test gives credits per port
             req_vc        == 0;
             req_pool      == 1;               // 0 needs max_number_of_vc_*_credit
             req_addr[5:0] == 6'd0;            // 64-byte aligned: 1 RdRsp beat [spec-fix]
@@ -749,7 +778,8 @@ class upli_my_test extends ualink_upli_base_test;
 
   virtual function void build_phase(uvm_phase phase);
     super.build_phase(phase);
-    // Credits TL-A's completer (link A0) releases on port 0.
+    // Credits TL-A's completer (link A0) releases on port 0. For all ports of a station at
+    // once: m_sys_cfg.acc_cfg[a].station_cfg[s].set_traffic(4, 8, 4, 8)
     // Without credits the originator never sends anything.
     m_tl_cfg.comp_cfg[0].max_number_of_pool_request_cmd_credit[0] = 4;
     m_tl_cfg.comp_cfg[0].max_number_of_pool_orig_data_credit[0]   = 8;
@@ -806,7 +836,67 @@ make -C tests/tb_ualink_upli_back_to_back_sys/sim run UVM_TEST=upli_my_test VERB
 
 ## 7. Configuration
 
-The base test creates four config objects. Each is a `ualink_upli_cust_config` with
+### The setup: `ualink_system_config` <!-- [sys-cfg] -->
+
+One object describes the whole setup, and `ualink_upli_basic_env` builds what it says:
+
+```
+ualink_system_config                 topology, sizes, speed
+└── acc_cfg[a]  ualink_device_config       one per accelerator: kind, acc_id, impl
+    └── station_cfg[s]  ualink_station_config    app_cfg, tl_upli_cfg: UPLI configs of both sides
+        └── port_cfg[p]  ualink_port_config          tl_cfg, dl_cfg, link_delay, corrupt_rate, corrupt_nth
+```
+
+| Field (`ualink_system_config`) | Default | Meaning | Works today |
+|---|---|---|---|
+| `topology` | `UALINK_DIRECT` | direct link, or `UALINK_SWITCHED` | direct |
+| `num_accelerators` | 2 | direct: exactly 2 | 2 |
+| `num_stations` | 2 | stations per accelerator | 1 or 2; more with `+define+UALINK_MAX_STN=<n>` when compiling |
+| `bif_mode` | `UPLI_BIF_X1_4` | 1 (`X4_1`), 2 (`X2_2`) or 4 (`X1_4`) ports per station, the same for all stations (spec 2.4) | all |
+| `acc_id[a]` | `0x00A`, `0x00B` | accelerator ID of each accelerator, fixed for the run | any two different IDs |
+| `lane_rate` | `UALINK_LANE_200G` | or `UALINK_LANE_100G`; sets `dl_cfg.tick_ps` of every port (spec 6.4.2.2) | both |
+| `num_switches` | 0 | switched setup: 0 = one per accelerator port | 0 |
+| `vpod_id[]` | all 0 | switched setup: Virtual Pod of each accelerator | no effect yet |
+| `tl_passthrough` | 0 | 1 = no FLITs and no DL, as `+TL_PASSTHROUGH=1` | yes |
+
+`impl` of a device says who plays it: `UALINK_VIP`, later also `UALINK_RTL_CORE` or `UALINK_RTL_FULL`.
+A value that does not work yet, or that is wrong, stops the run at time 0 with a `SYS_CFG` fatal message
+that names the field.
+
+The defaults for `num_stations` and `bif_mode` are set by `configure_system()` of the base test. Any run can
+change them: `+NUM_STATIONS=1 +NUM_PORTS=1` gives one x4 port per accelerator. <!-- [ports] -->
+
+**Accelerator IDs.** The driver puts the IDs of the config into every Request, also when the sequence
+chose others, so A always sends from 0x00A to 0x00B and B the other way round. The ID is also the index
+of `m_sys_cfg.mem[]` and part of the log file names. <!-- [acc-id] -->
+
+**Which port for which address.** All Requests to one 256-byte region must use the same port (spec 2.7.9).
+`m_sys_cfg.route(addr, station, port)` gives one mapping: the regions go round all ports in turn. The VIP does
+not move a Request to another port: a test starts its sequence on the sequencer of the station and sets
+`req_port_id`; the scoreboard reports a region that changes its port. <!-- [ports] -->
+
+The base test creates `m_sys_cfg`. A test changes it in two places:
+
+```systemverilog
+virtual function void configure_system();          // before the parts are created: setup and speed
+  super.configure_system();
+  m_sys_cfg.lane_rate    = UALINK_LANE_100G;
+  m_sys_cfg.num_stations = 1;
+  m_sys_cfg.acc_id       = '{10'h010, 10'h3FF};
+endfunction
+
+virtual function void build_phase(uvm_phase phase);
+  super.build_phase(phase);                        // after that: single ports
+  m_sys_cfg.acc_cfg[1].station_cfg[0].port_cfg[0].corrupt_rate = 50;   // CRC errors B to A
+endfunction
+```
+
+The plusargs `+DL_CORRUPT_FLIT`, `+DL_CORRUPT_RATE`, `+DL_DELAY` and `+TL_PASSTHROUGH` win over the fields.
+
+### UPLI agents
+
+The base test creates four config objects and puts them in station 0 of A and B; those of the
+other stations are in `m_sys_cfg.acc_cfg[a].station_cfg[s]`. Each is a `ualink_upli_cust_config` with
 `orig_cfg[0]` (the originator agent) and `comp_cfg[0]` (the completer agent):
 
 | Config | Used by |
@@ -829,7 +919,8 @@ The base test creates four config objects. Each is a `ualink_upli_cust_config` w
 | `parity_drop_mode` | a parity Control Error puts this agent in Drop Mode until reset (default 1); 0 = only report it |
 | `parity_err_inj[signal]` | sending agent: *n* = invert this parity signal on the *n*-th beat from now, once (default 0) |
 | `mem` | completer only: byte-addressed memory answering reads (`fill_byte`, `fill_random`, `read_byte`, `write_byte`, `clear`) <!-- [mem-model] --> |
-| `bifurgation_mode` | `UPLI_BIF_X4_1` (1 port, default), `X2_2`, `X1_4` |
+| `bifurgation_mode` | number of ports, set by the env from `bif_mode` of the setup |
+| `req_src_acc_id`, `req_dst_acc_id` | originator only: IDs put into every Request, set by the env from `acc_id[]`; -1 = as the sequence chose <!-- [acc-id] --> |
 | `max_number_of_vc_*_credit[port][vc]` | VC credits released at start-up, next to the Pool credits; `*` as in the four rows for Pool credits above. Default 0. Without Pool credits, give every VC in use enough for its largest burst <!-- [spec-fix] --> |
 | `auth_active` | 1 = this agent drives the AuthTag of the transaction; 0 (default) = AuthTags are 0 <!-- [spec-fix] --> |
 | `*_width` | active signal widths (masked when driving) |
@@ -843,7 +934,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Feature | Status |
 |---|---|
 | Connection handshake (both directions) | Done |
-| Request + OrigData initial credits, `*CreditInitDone` (port 0) | Done — Pool and VC credits (`upli_vc_credit_test`) <!-- [spec-fix] --> |
+| Request + OrigData initial credits, `*CreditInitDone`, every port | Done — Pool and VC credits (`upli_vc_credit_test`) <!-- [spec-fix] --> |
 | Read request, Write request with OrigData beats | Done (`upli_hndshk_test`, `upli_wr_test`, `upli_rd_wr_test`) |
 | Write Message, Reads across 64-byte boundaries, AuthTags 0 | Done (`upli_spec_rules_test`) <!-- [spec-fix] --> |
 | Requests from B to A, and both directions at once | Done (`upli_b2a_test`, `upli_bidir_test`) <!-- [b2a] --> |
@@ -853,15 +944,18 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Credit return after a beat is received | Done (`upli_credit_return_test`, `upli_credit_init_test`) — same port, same Pool bit and VC as the beat (also for Pool credits), up to 4 per port per cycle; `cfg.credit_return = 0` turns it off |
 | Completer memory model (write then read back) | Done (`upli_mem_wr_rd_test`) — byte-addressed, per accelerator, `cfg.mem`; atomics do not change memory yet <!-- [mem-model] --> |
 | Write/read data integrity scoreboard, tag / one-response checks | Done (`upli_sb_rand_test`; also active in every other test) — reference memory, RdRsp checked on the target and requester links, forwarding check, end-of-test memory compare <!-- [upli-sb] --> |
-| Transaction log | Done — always written: `sim/upli_A2B.log`, `sim/upli_B2A.log` (see section 4) |
-| DL Flit log | Done — always written: `sim/dl_A2B.log`, `sim/dl_B2A.log` (see section 4) <!-- [dl-log] --> |
+| Transaction log | Done — always written: `sim/acc<ID>_s<station>_orig<APP\|TL>.log` (see section 4) |
+| DL Flit log | Done — always written: `sim/dl_from_acc<ID>_s<station>p<port>.log` (see section 4) <!-- [dl-log] --> |
 | TL TX flits → TL RX decode between A and B | Done (`ualink_tl_flit_test`, `ualink_tl_bidir_rand_test`) — uncompressed fields <!-- [tl-flit] --> |
 | TL flow control | Done (`ualink_tl_flow_control_test`) — Pool and VC credits; no Shared Data Buffer mode |
 | Compressed fields, vendor defined commands, several fields per control half on TX, authentication, PL | Not yet |
 | DL below each TL, with link level replay | Done — in every test, `make regress_dl_err` for CRC errors <!-- [dl] --> |
 | Parity generation and checking | Done (`upli_parity_test`, `upli_parity_drop_test`) — all 20 signals, data poisoning, Drop Mode per agent; no Isolation Mode <!-- [parity] --> |
 | UVM callbacks and error injectors in UPLI and DL | Done (`make regress_inj`) <!-- [callback] --> |
-| Multi-port (X2_2 / X1_4) | Not yet — config arrays are sized by width, not port count |
+| Setup from one config object (`ualink_system_config`) | Partial (`ualink_sys_config_test`) — 2 accelerators, stations, ports, IDs, 200G or 100G lanes; switches and RTL are rejected <!-- [sys-cfg] --> |
+| 1, 2 or 4 ports per station (X4_1 / X2_2 / X1_4), TDM | Done (`ualink_multi_port_test`) — a checker on every link reports a port that is used out of its turn (`UPLI_TDM`) <!-- [ports] --> |
+| 2 stations per accelerator with one shared memory | Done (`ualink_multi_port_test`) <!-- [ports] --> |
+| Fixed accelerator IDs | Done — checked in every test by the scoreboard <!-- [acc-id] --> |
 
 Other known issues:
 

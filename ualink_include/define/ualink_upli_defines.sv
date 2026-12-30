@@ -359,6 +359,12 @@
 // Enable get_orignator_if(N)/get_completer_if(N) for each of the
 // `UPLI_NUM_OF_ORIGNATOR_IF interface instances.
 //=============================================================
+// [sys-cfg] most stations per accelerator that a run can use: number of UPLI interfaces
+// that ualink_upli_top creates. +define+UALINK_MAX_STN=<n> for more.
+`ifndef UALINK_MAX_STN
+  `define UALINK_MAX_STN 2
+`endif
+
 `ifndef UPLI_ORIGNATOR_INTF_0
   `define UPLI_ORIGNATOR_INTF_0
 `endif

@@ -32,7 +32,7 @@ class upli_wr_test extends ualink_upli_base_test;
     virtual ualink_upli_orignator_interface o_vif;
     virtual ualink_upli_completer_interface c_vif;
     bit   hs_done, wr_done;
-    int   beats;
+    int   beats, gap;
     bit [511:0] beat0;
 
     phase.raise_objection(this);
@@ -79,10 +79,14 @@ class upli_wr_test extends ualink_upli_base_test;
             if (c_vif.orig_data_vld !== 1'b1 || c_vif.orig_data !== o_vif.orig_data)
               `uvm_error("UPLI_WR", "Completer (TL) side does not see the same OrigData beat")
             beats++;
+            gap = 0;
             if (o_vif.orig_data_last === 1'b1) break;
           end
-          else if (beats > 0)
-            `uvm_error("UPLI_WR", "Gap between OrigData beats (beats must be back to back)")
+          else if (beats > 0) begin   // [ports] the other ports have their turns in between
+            gap++;
+            if (gap >= m_sys_cfg.num_ports())
+              `uvm_error("UPLI_WR", "Gap between OrigData beats (one beat in every turn of the port)")
+          end
           @(posedge o_vif.upli_clk);
         end
         wr_done = 1;

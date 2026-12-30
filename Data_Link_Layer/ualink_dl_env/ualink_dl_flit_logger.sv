@@ -2,7 +2,7 @@
 `define UALINK_DL_FLIT_LOGGER_SV
 
 // ----------------------------------------------------------------------------
-// Text log of the DL Flits of ONE direction, for example dl_A2B.log.
+// Text log of the DL Flits of ONE direction, for example dl_from_acc00A_s0p0.log.
 //
 // It only listens, on ports that exist anyway:
 //   sent_imp      <- tx_agent.dl_ap of the sender        every DL Flit as it is sent
