@@ -4,6 +4,7 @@
 class ualink_upli_originator_monitor extends uvm_monitor;
 
   `uvm_component_utils(ualink_upli_originator_monitor)
+  `uvm_register_cb(ualink_upli_originator_monitor, ualink_upli_callback)
 
   // Virtual interface
   virtual ualink_upli_orignator_interface vif;
@@ -17,7 +18,16 @@ class ualink_upli_originator_monitor extends uvm_monitor;
   extern virtual function void build_phase(uvm_phase phase);
   extern virtual task run_phase(uvm_phase phase);
   extern virtual function set_common(ualink_upli_orignator_monitor_common common);
+
+  // [callback] every item goes to the analysis port through this function
+  virtual function void publish(ualink_upli_orignator_transaction t);
+    `uvm_do_callbacks(ualink_upli_originator_monitor, ualink_upli_callback, post_monitor(this, t))
+    orig_mon_ap.write(t);
+  endfunction
+
 endclass: ualink_upli_originator_monitor
+
+typedef uvm_callbacks #(ualink_upli_originator_monitor, ualink_upli_callback) ualink_upli_orig_mon_cbs;
 
 function ualink_upli_originator_monitor::new(string name = "ualink_upli_originator_monitor", uvm_component parent = null);
   super.new(name, parent);

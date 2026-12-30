@@ -44,6 +44,7 @@ package ualink_upli_env_pkg;
   `include "ualink_tl_unit_tests.sv"        // [tl-flit] TL blocks without UPLI agents
   `include "ualink_tl_flit_tests.sv"        // [tl-flit] after upli_p2p_test, upli_mem_seqs, upli_sb_seqs
   `include "upli_credit_stall_test.sv"    // [credit-stall] after upli_credit_init_test, upli_spec_rules_test
+  `include "ualink_err_inj_tests.sv"      // [callback] after upli_sb_rand_test, upli_parity_test
 
 endpackage: ualink_upli_env_pkg
 

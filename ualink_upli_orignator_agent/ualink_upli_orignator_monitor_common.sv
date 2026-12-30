@@ -101,7 +101,7 @@ task ualink_upli_orignator_monitor_common::sample_req_channel_signals();
       req_channel_h.req_vld_parity      = `ORIG_MON_CB.req_vld_parity;
       req_channel_h.req_addr_parity     = `ORIG_MON_CB.req_addr_parity;
       req_channel_h.req_parity          = `ORIG_MON_CB.req_parity;
-      orignator_monitor.orig_mon_ap.write(req_channel_h);   // [upli-trace] Requests were never published
+      orignator_monitor.publish(req_channel_h);   // [upli-trace] Requests were never published
     end
   end
 endtask: sample_req_channel_signals
@@ -131,7 +131,7 @@ task ualink_upli_orignator_monitor_common::sample_orig_data_channel_signals();
       orig_data_h.orig_data_byte_en_parity = `ORIG_MON_CB.orig_data_byte_en_parity;
       orig_data_h.orig_data_fields_parity  = `ORIG_MON_CB.orig_data_fields_parity;
 
-      orignator_monitor.orig_mon_ap.write(orig_data_h);
+      orignator_monitor.publish(orig_data_h);
     end
   end
 
@@ -163,7 +163,7 @@ task ualink_upli_orignator_monitor_common::sample_wr_rsp_credit_signals();
       wr_rsp_credit_h.wr_rsp_credit_parity     = `ORIG_MON_CB.wr_rsp_credit_parity;
       wr_rsp_credit_h.wr_rsp_credit_init_done  = `ORIG_MON_CB.wr_rsp_credit_init_done;   // [upli-trace]
 
-      orignator_monitor.orig_mon_ap.write(wr_rsp_credit_h);
+      orignator_monitor.publish(wr_rsp_credit_h);
 
    end
   end
@@ -195,7 +195,7 @@ task ualink_upli_orignator_monitor_common::sample_rd_rsp_credit_signals();
       rd_rsp_credit_h.rd_rsp_credit_parity     = `ORIG_MON_CB.rd_rsp_credit_parity;
       rd_rsp_credit_h.rd_rsp_credit_init_done  = `ORIG_MON_CB.rd_rsp_credit_init_done;   // [upli-trace]
 
-      orignator_monitor.orig_mon_ap.write(rd_rsp_credit_h);
+      orignator_monitor.publish(rd_rsp_credit_h);
 
    end
   end
