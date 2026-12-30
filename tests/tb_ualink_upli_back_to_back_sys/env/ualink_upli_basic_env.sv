@@ -258,12 +258,12 @@ function void ualink_upli_basic_env::connect_dl();
   pl_a2b.rs_ap.connect(dl_b.rs_ind_export);
   pl_b2a.rs_ap.connect(dl_a.rs_ind_export);
   // [dl-log]
-  dl_a.dl_tx_ap.connect(dl_log_a2b.sent_imp);
+  dl_a.tx_agent.dl_ap.connect(dl_log_a2b.sent_imp);
   pl_a2b.out_ap.connect(dl_log_a2b.arrived_imp);
   dl_b.rx_agent.rx_ctrl.good_ap.connect(dl_log_a2b.accepted_imp);
   dl_a.link_status_ap.connect(dl_log_a2b.snd_state_imp);
   dl_b.link_status_ap.connect(dl_log_a2b.rcv_state_imp);
-  dl_b.dl_tx_ap.connect(dl_log_b2a.sent_imp);
+  dl_b.tx_agent.dl_ap.connect(dl_log_b2a.sent_imp);
   pl_b2a.out_ap.connect(dl_log_b2a.arrived_imp);
   dl_a.rx_agent.rx_ctrl.good_ap.connect(dl_log_b2a.accepted_imp);
   dl_b.link_status_ap.connect(dl_log_b2a.snd_state_imp);

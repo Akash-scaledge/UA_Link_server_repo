@@ -5,7 +5,7 @@
 // Text log of the DL Flits of ONE direction, for example dl_A2B.log.
 //
 // It only listens, on ports that exist anyway:
-//   sent_imp      <- dl_tx_ap of the sender              every DL Flit as it is sent
+//   sent_imp      <- tx_agent.dl_ap of the sender        every DL Flit as it is sent
 //   arrived_imp   <- the PL (or its model), receive side  the same flit as it arrives
 //   accepted_imp  <- rx_agent.rx_ctrl.good_ap of the receiver
 //   snd_state_imp <- link_status_ap of the sender
