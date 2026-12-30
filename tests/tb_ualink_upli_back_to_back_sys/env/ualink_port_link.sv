@@ -17,8 +17,7 @@ class ualink_port_link extends uvm_component;
   ualink_port_config            cfg;               // of the sending port
   virtual ualink_upli_interface vif;               // clock and reset of the sender
   string                        snd_label, rcv_label;   // "A", "B"
-  string                        dir;               // "a2b", for the instance names
-  string                        log_suffix;        // "A2B.log"
+  string                        from;              // "from_acc00A_s0p1", for instance and file names
 
   ualink_tl_link        tl_link;
   ualink_dl_tb_cw_link  pl;
@@ -38,22 +37,22 @@ class ualink_port_link extends uvm_component;
   virtual function void build_phase(uvm_phase phase);
     int unsigned flit_time_ps = UALINK_DL_TICKS_PER_FLIT * cfg.dl_cfg.tick_ps;
     super.build_phase(phase);
-    tl_link           = ualink_tl_link::type_id::create({"tl_link_", dir}, this);
+    tl_link           = ualink_tl_link::type_id::create({"tl_link_", from}, this);
     tl_link.vif       = vif;
-    tl_link.file_name = {"tl_", log_suffix};
+    tl_link.file_name = {"tl_", from, ".log"};
     tl_link.use_dl    = 1;
 
-    pl              = ualink_dl_tb_cw_link::type_id::create({"pl_", dir}, this);
+    pl              = ualink_dl_tb_cw_link::type_id::create({"pl_", from}, this);
     pl.slot_ps      = flit_time_ps;
     pl.interleave   = cfg.dl_cfg.cw_interleave;
     pl.delay_slots  = cfg.link_delay;
     pl.corrupt_rate = cfg.corrupt_rate;
     pl.corrupt_nth  = cfg.corrupt_nth;
 
-    dl_log              = ualink_dl_flit_logger::type_id::create({"dl_log_", dir}, this);
+    dl_log              = ualink_dl_flit_logger::type_id::create({"dl_log_", from}, this);
     dl_log.snd_name     = {"DL-", snd_label};
     dl_log.rcv_name     = {"DL-", rcv_label};
-    dl_log.file_name    = {"dl_", log_suffix};
+    dl_log.file_name    = {"dl_", from, ".log"};
     dl_log.flit_time_ps = flit_time_ps;
   endfunction
 

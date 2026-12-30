@@ -59,7 +59,8 @@ endclass: upli_one_req_seq
 //   - ReqAuthTag, WrRspAuthTag and RdRspAuthTag are 0 in every clock after the
 //     connection handshake (Authorization is not active in these tests)
 //   - a Request with ReqCmd[5] = 1 has OrigData beat 0 in the same clock and
-//     ReqNumBeats+1 contiguous beats
+//     ReqNumBeats+1 contiguous beats, one in every turn of its port [ports]
+//   For traffic on one port of the link.
 // ----------------------------------------------------------------------------
 class upli_link_rules_checker extends uvm_component;
 
@@ -69,6 +70,8 @@ class upli_link_rules_checker extends uvm_component;
   string       link_name = "?";
   int unsigned n_clocks, n_req, n_data, n_tag_bad;
   int          beats_left;
+  int unsigned num_ports = 1;    // [ports] ports of the station
+  int unsigned n_gap;            // clocks since the last beat
 
   function new(string name = "upli_link_rules_checker", uvm_component parent = null);
     super.new(name, parent);
@@ -99,11 +102,13 @@ class upli_link_rules_checker extends uvm_component;
       end
       if (vif.upli_orignator_mon_cb.orig_data_vld === 1'b1) begin
         n_data++;
+        n_gap = 0;
         beats_left--;
         if (beats_left < 0 || (vif.upli_orignator_mon_cb.orig_data_last !== (beats_left == 0)))
           `uvm_error("UPLI_RULES", $sformatf("Link %s at %0t: OrigData beat with OrigDataLast = %b, but %0d beat(s) should follow",
                      link_name, $time, vif.upli_orignator_mon_cb.orig_data_last, beats_left))
       end
+      else if (beats_left != 0 && n_gap + 1 < num_ports) n_gap++;   // turn of another port
       else if (beats_left != 0) begin
         `uvm_error("UPLI_RULES", $sformatf("Link %s at %0t: OrigDataVld = 0, but %0d data beat(s) are due", link_name, $time, beats_left))
         beats_left = 0;
@@ -150,9 +155,11 @@ class upli_spec_rules_test extends upli_p2p_test;
     super.build_phase(phase);
     rules_a0 = upli_link_rules_checker::type_id::create("rules_a0", this);
     rules_a0.link_name = "A0";
+    rules_a0.num_ports = m_sys_cfg.num_ports();
     rules_a0.vif       = m_cfg.upli_vif.get_orignator_if(0);
     rules_b1 = upli_link_rules_checker::type_id::create("rules_b1", this);
     rules_b1.link_name = "B1";
+    rules_b1.num_ports = m_sys_cfg.num_ports();
     rules_b1.vif       = m_cfg_b.upli_vif.get_orignator_if(1);
   endfunction
 

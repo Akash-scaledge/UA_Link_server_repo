@@ -48,7 +48,7 @@ class ualink_tl_flit_test extends upli_p2p_test;
   // The UPLI drivers need a new item at a clocking event, else its first beat is lost.
   task idle(time t);
     virtual ualink_upli_orignator_interface v = m_cfg.upli_vif.get_orignator_if(0);
-    #(t);
+    #(t * m_sys_cfg.num_ports());   // [ports] a narrower port is slower
     @(v.upli_orignator_mon_cb);
   endtask
 

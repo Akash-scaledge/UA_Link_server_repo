@@ -4,9 +4,11 @@
 // ----------------------------------------------------------------------------
 // ualink_upli_basic_env : builds the setup that ualink_system_config describes
 //
-//   acc[a].stn[s]    station s of accelerator a: application agents, TL, DLs
-//   links[]          one per direction between two connected ports
-//   sb[a]            scoreboard of the requests that accelerator a receives
+//   acc[a].stn[s]    station s of accelerator a: application agents, TL, one DL per port
+//   links[]          one per direction between two connected ports, see link_of()
+//   sb[a][s]         scoreboard of the requests that accelerator a receives on station s
+//
+// Direct topology: port p of station s is connected to port p of station s of the partner.
 //
 // +DL_... and +TL_PASSTHROUGH plusargs: see ualink_system_config.apply_plusargs().
 // ----------------------------------------------------------------------------
@@ -19,7 +21,7 @@ class ualink_upli_basic_env extends uvm_env;
   ualink_device_env      acc[];
   ualink_port_link       links[$];
   // [upli-sb] write/read data integrity
-  ualink_upli_scoreboard sb[];
+  ualink_upli_scoreboard sb[][];
 
   // Short names for accelerators 0 (A) and 1 (B), station 0, port 0. Valid from the end of
   // connect_phase. The DLs and links are null with +TL_PASSTHROUGH=1.
@@ -42,8 +44,11 @@ class ualink_upli_basic_env extends uvm_env;
   extern virtual function void check_phase(uvm_phase phase);
   extern virtual function void report_phase(uvm_phase phase);
 
-  extern protected virtual function string           direction(int unsigned snd, int unsigned rcv, string to);
-  extern protected virtual function ualink_port_link make_link(int unsigned snd, int unsigned rcv);
+  // The link on which accelerator a sends from port p of station s
+  extern virtual function ualink_port_link link_of(int unsigned a, int unsigned s, int unsigned p);
+
+  extern protected virtual function ualink_port_link make_link(int unsigned a, int unsigned s, int unsigned p);
+  extern protected virtual function void             make_scoreboards(int unsigned a);
   extern protected virtual function void             connect_passthrough(ualink_station_env snd, ualink_station_env rcv);
   extern protected virtual function void             set_short_names();
   extern protected virtual task                      restart_dl_on_reset();
@@ -56,10 +61,11 @@ function ualink_upli_basic_env::new(string name = "ualink_upli_basic_env", uvm_c
   super.new(name, parent);
 endfunction: new
 
-// "A2B", "a2b" or "A->B"
-function string ualink_upli_basic_env::direction(int unsigned snd, int unsigned rcv, string to);
-  return {sys_cfg.acc_cfg[snd].label(), to, sys_cfg.acc_cfg[rcv].label()};
-endfunction: direction
+// links[] holds port by port, and for each port accelerator 0 and then 1. So a link and its
+// opposite direction are neighbours.
+function ualink_port_link ualink_upli_basic_env::link_of(int unsigned a, int unsigned s, int unsigned p);
+  return links[acc.size() * (s * sys_cfg.num_ports() + p) + a];
+endfunction: link_of
 
 function void ualink_upli_basic_env::build_phase(uvm_phase phase);
   string problem;
@@ -73,6 +79,7 @@ function void ualink_upli_basic_env::build_phase(uvm_phase phase);
     problem = sys_cfg.validate();
   end
   if (problem != "") `uvm_fatal("SYS_CFG", problem)
+  sys_cfg.finish();
   `uvm_info("SYS_CFG", sys_cfg.convert2string(), UVM_LOW)
   tl_passthrough = sys_cfg.tl_passthrough;
   if (tl_passthrough)
@@ -81,49 +88,64 @@ function void ualink_upli_basic_env::build_phase(uvm_phase phase);
   acc = new[sys_cfg.acc_cfg.size()];
   sb  = new[acc.size()];
   foreach (acc[a]) begin
-    int unsigned peer  = sys_cfg.direct_partner(a);
-    string       to_me = direction(peer, a, "2");
-    // Requests of a and the responses to them are in one log, upli_A2B.log
     acc[a]                = ualink_device_env::type_id::create($sformatf("acc_%0d", a), this);
     acc[a].cfg            = sys_cfg.acc_cfg[a];
     acc[a].tl_passthrough = tl_passthrough;
-    acc[a].req_log_name   = {"upli_", direction(a, peer, "2"), ".log"};
-    acc[a].tgt_log_name   = {"upli_", to_me, ".log"};
-
-    // [upli-sb] the requests of peer to a: link 0 of peer, link 1 and the memory of a
-    sb[a]               = ualink_upli_scoreboard::type_id::create({"sb_", to_me.tolower()}, this);
-    sb[a].dir_name      = direction(peer, a, "->");
-    sb[a].req_link_name = {sys_cfg.acc_cfg[peer].label(), "0"};
-    sb[a].tgt_link_name = {sys_cfg.acc_cfg[a].label(), "1"};
-
-    if (!tl_passthrough) links.push_back(make_link(a, peer));
+    // The log of a request has the name of its sender, upli_from_acc00A_s0.log
+    acc[a].req_from       = sys_cfg.acc_cfg[a].file_label();
+    acc[a].tgt_from       = sys_cfg.acc_cfg[sys_cfg.direct_partner(a)].file_label();
+    make_scoreboards(a);
   end
+  if (!tl_passthrough)
+    for (int s = 0; s < sys_cfg.num_stations; s++)
+      for (int p = 0; p < sys_cfg.num_ports(); p++)
+        foreach (acc[a]) links.push_back(make_link(a, s, p));
 endfunction: build_phase
 
-function ualink_port_link ualink_upli_basic_env::make_link(int unsigned snd, int unsigned rcv);
-  string dir = direction(snd, rcv, "2");
-  make_link            = ualink_port_link::type_id::create({"link_", dir.tolower()}, this);
-  make_link.cfg        = sys_cfg.acc_cfg[snd].station_cfg[0].port_cfg[0];
-  make_link.vif        = sys_cfg.acc_cfg[snd].station_cfg[0].tl_upli_cfg.upli_vif;
-  make_link.snd_label  = sys_cfg.acc_cfg[snd].label();
-  make_link.rcv_label  = sys_cfg.acc_cfg[rcv].label();
-  make_link.dir        = dir.tolower();
-  make_link.log_suffix = {dir, ".log"};
+// [upli-sb] The requests of the partner to a: link 0 of the partner, link 1 and the memory of
+// a. One scoreboard per station; together they check that a 256-byte region stays on one port.
+function void ualink_upli_basic_env::make_scoreboards(int unsigned a);
+  ualink_device_config   me      = sys_cfg.acc_cfg[a];
+  ualink_device_config   from    = sys_cfg.acc_cfg[sys_cfg.direct_partner(a)];
+  ualink_upli_region_map regions = new();
+  sb[a] = new[sys_cfg.num_stations];
+  foreach (sb[a][s]) begin
+    sb[a][s]               = ualink_upli_scoreboard::type_id::create($sformatf("sb_from_%s_s%0d", from.file_label(), s), this);
+    sb[a][s].dir_name      = $sformatf("%s->%s s%0d", from.label(), me.label(), s);
+    sb[a][s].req_link_name = {from.label(), "0"};
+    sb[a][s].tgt_link_name = {me.label(), "1"};
+    sb[a][s].station       = s;
+    sb[a][s].req_acc_id    = from.acc_id;
+    sb[a][s].tgt_acc_id    = me.acc_id;
+    sb[a][s].regions       = regions;
+  end
+endfunction: make_scoreboards
+
+function ualink_port_link ualink_upli_basic_env::make_link(int unsigned a, int unsigned s, int unsigned p);
+  ualink_device_config me   = sys_cfg.acc_cfg[a];
+  string               from = $sformatf("from_%s_s%0dp%0d", me.file_label(), s, p);
+  make_link           = ualink_port_link::type_id::create({"link_", from}, this);
+  make_link.cfg       = me.station_cfg[s].port_cfg[p];
+  make_link.vif       = me.station_cfg[s].tl_upli_cfg.upli_vif;
+  make_link.snd_label = me.label();
+  make_link.rcv_label = sys_cfg.acc_cfg[sys_cfg.direct_partner(a)].label();
+  make_link.from      = from;
 endfunction: make_link
 
 function void ualink_upli_basic_env::connect_phase(uvm_phase phase);
   super.connect_phase(phase);
-  foreach (acc[a]) begin
-    int unsigned       peer = sys_cfg.direct_partner(a);
-    ualink_station_env mine   = acc[a].stn[0];
-    ualink_station_env theirs = acc[peer].stn[0];
+  foreach (acc[a]) foreach (acc[a].stn[s]) begin
+    ualink_station_env mine   = acc[a].stn[s];
+    ualink_station_env theirs = acc[sys_cfg.direct_partner(a)].stn[s];
     if (tl_passthrough) connect_passthrough(mine, theirs);
-    else                links[a].connect_ports(mine.tl_env.tl_core, mine.dl[0], theirs.tl_env.tl_core, theirs.dl[0]);
+    else
+      foreach (mine.dl[p])
+        link_of(a, s, p).connect_ports(mine.tl_env.port_core[p], mine.dl[p], theirs.tl_env.port_core[p], theirs.dl[p]);
     // [upli-sb] requester side from the app originator monitor, target side from the peer
     //           app completer monitor; target memory for checks
-    theirs.upli_env.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(sb[a].req_export);
-    mine.upli_env.upli_completer_agent[0].comp_monitor.comp_mon_ap.connect(sb[a].tgt_export);
-    sb[a].tgt_cfg = mine.cfg.app_cfg.comp_cfg[0];
+    theirs.upli_env.upli_orignator_agent[0].orig_monitor.orig_mon_ap.connect(sb[a][s].req_export);
+    mine.upli_env.upli_completer_agent[0].comp_monitor.comp_mon_ap.connect(sb[a][s].tgt_export);
+    sb[a][s].tgt_cfg = mine.cfg.app_cfg.comp_cfg[0];
   end
   set_short_names();
 endfunction: connect_phase
@@ -139,8 +161,8 @@ function void ualink_upli_basic_env::set_short_names();
   tl_env     = acc[0].stn[0].tl_env;
   upli_env_b = acc[1].stn[0].upli_env;
   tl_env_b   = acc[1].stn[0].tl_env;
-  sb_a2b     = sb[1];
-  sb_b2a     = sb[0];
+  sb_a2b     = sb[1][0];
+  sb_b2a     = sb[0][0];
   if (tl_passthrough) return;
   dl_a        = acc[0].stn[0].dl[0];
   dl_b        = acc[1].stn[0].dl[0];
@@ -163,7 +185,7 @@ task ualink_upli_basic_env::restart_dl_on_reset();
   wait (vif.upli_resetn === 1'b1);
   forever begin
     @(negedge vif.upli_resetn);
-    foreach (acc[a]) acc[a].stn[0].dl[0].reinit();
+    foreach (acc[a]) foreach (acc[a].stn[s]) foreach (acc[a].stn[s].dl[p]) acc[a].stn[s].dl[p].reinit();
     foreach (links[i]) links[i].restart();
   end
 endtask: restart_dl_on_reset
@@ -203,18 +225,25 @@ endfunction: check_phase
 
 function void ualink_upli_basic_env::report_phase(uvm_phase phase);
   int unsigned n_flits, n_corrupted, n_replays;
-  string       per_link;
+  int unsigned from[] = new[acc.size()];
+  string       per_acc;
   super.report_phase(phase);
   if (tl_passthrough) return;
   foreach (links[i]) begin
     n_flits     += links[i].tl_link.n_through_dl;
     n_corrupted += links[i].pl.n_corrupted;
-    per_link     = {per_link, (i == 0) ? "" : ", ",
-                    $sformatf("%0d %s to %s", links[i].tl_link.n_through_dl, links[i].snd_label, links[i].rcv_label)};
+    from[i % acc.size()] += links[i].tl_link.n_through_dl;
   end
-  foreach (acc[a]) n_replays += acc[a].stn[0].dl[0].tx_agent.tx_ctrl.n_replays;
+  foreach (acc[a]) begin
+    per_acc = {per_acc, (a == 0) ? "" : ", ", $sformatf("%0d %s to %s", from[a], sys_cfg.acc_cfg[a].label(),
+                                                       sys_cfg.acc_cfg[sys_cfg.direct_partner(a)].label())};
+    foreach (acc[a].stn[s]) foreach (acc[a].stn[s].dl[p]) n_replays += acc[a].stn[s].dl[p].tx_agent.tx_ctrl.n_replays;
+  end
   // "make regress" looks for these lines
-  `uvm_info("TL_DL", $sformatf("FLITs through the DL: %0d (%s)", n_flits, per_link), UVM_LOW)
+  `uvm_info("TL_DL", $sformatf("FLITs through the DL: %0d (%s)", n_flits, per_acc), UVM_LOW)
+  if (links.size() > acc.size())
+    foreach (links[i])
+      `uvm_info("TL_DL", $sformatf("  %s: %0d FLITs", links[i].from, links[i].tl_link.n_through_dl), UVM_LOW)
   `uvm_info("TL_DL", $sformatf("DL replay: %0d DL Flits corrupted, %0d replays", n_corrupted, n_replays), UVM_LOW)
 endfunction: report_phase
 

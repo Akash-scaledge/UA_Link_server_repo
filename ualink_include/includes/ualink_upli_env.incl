@@ -1,4 +1,5 @@
 
 `include "ualink_upli_txn_logger.sv"   // [upli-trace] transaction log
 `include "ualink_upli_scoreboard.sv"   // [upli-sb] write/read data integrity scoreboard
+`include "ualink_upli_tdm_checker.sv"  // [ports] turns of the ports on UPLI
 `include "ualink_upli_env.sv"

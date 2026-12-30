@@ -4,8 +4,9 @@
 // ============================================================================
 // [mem-model] ualink_upli_mem_model : byte-addressed memory behind a completer
 //
-//   One per completer config (cfg.mem), so one per accelerator for the
-//   application completer. Only bytes that were written are stored
+//   One per accelerator: ualink_system_config gives the application completers of
+//   all its stations the same one (cfg.mem) and lists it by accelerator ID,
+//   m_sys_cfg.mem[10'h00B]. Only bytes that were written are stored
 //   (associative array), so any 64-bit address can be used.
 //
 //   Write : beat b, byte i goes to address  (ReqAddr & ~63) + 64*b + i
@@ -34,7 +35,7 @@ class ualink_upli_mem_model extends uvm_object;
   // statistics
   int unsigned n_writes, n_reads, n_bytes_written, n_bytes_unwritten_read;
 
-  // read notes for the transaction log, by tag (taken by the logger)
+  // read notes for the transaction log, by note_key() (taken by the logger)
   protected string rd_note[int];
 
   function new(string name = "ualink_upli_mem_model");
@@ -121,15 +122,20 @@ class ualink_upli_mem_model extends uvm_object;
   endfunction
 
   // ---- notes for the transaction log ----------------------------------------
-  function void put_rd_note(int tag, string s);
-    rd_note[tag] = s;
+  // Tags are unique per port (spec 2.7.4.2)
+  static function int note_key(int station, int port, int tag);
+    return (station << 16) | (port << 14) | tag;
   endfunction
 
-  function string take_rd_note(int tag);
+  function void put_rd_note(int key, string s);
+    rd_note[key] = s;
+  endfunction
+
+  function string take_rd_note(int key);
     string s = "";
-    if (rd_note.exists(tag)) begin
-      s = rd_note[tag];
-      rd_note.delete(tag);
+    if (rd_note.exists(key)) begin
+      s = rd_note[key];
+      rd_note.delete(key);
     end
     return s;
   endfunction

@@ -137,7 +137,7 @@ class upli_mem_wr_rd_test extends upli_p2p_test;
       do_read(addr, nb_blk);
     end
 
-    // a block nobody wrote: fill value, and a "-- MEM:" line in upli_A2B.log
+    // a block nobody wrote: fill value, and a "-- MEM:" line in upli_from_acc00A_s0.log
     do_read(base_addr + 64'h100 * num_pairs + 64'h10_0000, 1);
 
     // peek: B's memory holds exactly what the test wrote

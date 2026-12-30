@@ -8,6 +8,7 @@ class ualink_station_config extends uvm_object;
 
   `uvm_object_utils(ualink_station_config)
 
+  int unsigned           id = 0;        // number of the station in its device
   ualink_upli_env_config app_cfg;       // agents of the application side
   ualink_upli_env_config tl_upli_cfg;   // agents of the TL side
   ualink_port_config     port_cfg[];
@@ -41,6 +42,17 @@ class ualink_station_config extends uvm_object;
   virtual function void set_vif(virtual ualink_upli_interface vif);
     app_cfg.upli_vif     = vif;
     tl_upli_cfg.upli_vif = vif;
+  endfunction
+
+  // Each of the four senders gets the same Pool credits on every port. The application
+  // answers the Requests it receives when auto_response = 1.
+  virtual function void set_traffic(int unsigned req, int unsigned orig_data, int unsigned wr_rsp,
+                                    int unsigned rd_rsp, bit auto_response = 1);
+    foreach (app_cfg.orig_cfg[i])     app_cfg.orig_cfg[i].set_pool_credits(req, orig_data, wr_rsp, rd_rsp);
+    foreach (app_cfg.comp_cfg[i])     app_cfg.comp_cfg[i].set_pool_credits(req, orig_data, wr_rsp, rd_rsp);
+    foreach (tl_upli_cfg.orig_cfg[i]) tl_upli_cfg.orig_cfg[i].set_pool_credits(req, orig_data, wr_rsp, rd_rsp);
+    foreach (tl_upli_cfg.comp_cfg[i]) tl_upli_cfg.comp_cfg[i].set_pool_credits(req, orig_data, wr_rsp, rd_rsp);
+    foreach (app_cfg.comp_cfg[i])     app_cfg.comp_cfg[i].auto_response = auto_response;
   endfunction
 
   // Returns "" when the settings are usable.

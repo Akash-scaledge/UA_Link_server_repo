@@ -5,8 +5,9 @@
 // [sys-cfg] ualink_sys_config_test
 //   1. ualink_system_config: the default setup is accepted, and every wrong or not yet
 //      implemented value is rejected with a message that names it.
-//   2. The env follows the config: random traffic A -> B with 100G lanes, a longer link
-//      and CRC errors from B to A only. The scoreboard checks the data.
+//   2. The env follows the config: random traffic A -> B with 100G lanes, one station of
+//      2 ports, other accelerator IDs, a longer link and CRC errors from B to A only. The
+//      scoreboard checks the data and the IDs.
 // ----------------------------------------------------------------------------
 class ualink_sys_config_test extends upli_sb_rand_test;
 
@@ -18,7 +19,10 @@ class ualink_sys_config_test extends upli_sb_rand_test;
 
   virtual function void configure_system();
     super.configure_system();
-    m_sys_cfg.lane_rate = UALINK_LANE_100G;
+    m_sys_cfg.lane_rate    = UALINK_LANE_100G;
+    m_sys_cfg.num_stations = 1;
+    m_sys_cfg.bif_mode     = UPLI_BIF_X2_2;
+    m_sys_cfg.acc_id       = '{10'h010, 10'h3FF};
   endfunction
 
   virtual function void build_phase(uvm_phase phase);
@@ -77,11 +81,14 @@ class ualink_sys_config_test extends upli_sb_rand_test;
     c = ualink_system_config::type_id::create("c");  c.vpod_id = new[3];  c.build();
     expect_problem(c, "vpod_id", "3 Virtual Pod IDs for 2 accelerators");
 
+    c = ualink_system_config::type_id::create("c");  c.acc_id = '{10'h005, 10'h005};  c.build();
+    expect_problem(c, "acc_id[0] and acc_id[1] are both 0x005", "the same ID twice");
+    c = ualink_system_config::type_id::create("c");  c.acc_id = '{10'h005};  c.build();
+    expect_problem(c, "acc_id has 1 entries", "one ID for 2 accelerators");
+    c = ualink_system_config::type_id::create("c");  c.num_stations = 2;  c.bif_mode = UPLI_BIF_X1_4;  c.build();
+    expect_problem(c, "", "2 stations of 4 ports");
+
     // Legal, but the env cannot build them yet
-    c = ualink_system_config::type_id::create("c");  c.num_stations = 2;  c.build();
-    expect_problem(c, "num_stations = 2, more than 1 is not implemented yet", "2 stations");
-    c = ualink_system_config::type_id::create("c");  c.bif_mode = UPLI_BIF_X2_2;  c.build();
-    expect_problem(c, "UPLI_BIF_X2_2 is not implemented yet", "2 ports");
     c = ualink_system_config::type_id::create("c");  c.topology = UALINK_SWITCHED;  c.num_accelerators = 4;  c.build();
     expect_problem(c, "UALINK_SWITCHED is not implemented yet", "switched setup");
     c = ualink_system_config::type_id::create("c");  c.build();  c.acc_cfg[1].impl = UALINK_RTL_CORE;
@@ -107,7 +114,7 @@ class ualink_sys_config_test extends upli_sb_rand_test;
 
   virtual function void check_phase(uvm_phase phase);
     super.check_phase(phase);
-    if (m_env.dl_a.cfg.tick_ps != 1280 || m_env.dl_b.cfg.tick_ps != 1280)
+    if (m_env.dl_a.cfg.tick_ps != 2560 || m_env.dl_b.cfg.tick_ps != 2560)
       `uvm_error("SYS_CFG_TEST", "the DLs do not run at 100G per lane")
     if (m_env.tl_env.tl_cfg   != m_sys_cfg.acc_cfg[0].station_cfg[0].port_cfg[0].tl_cfg ||
         m_env.tl_env_b.tl_cfg != m_sys_cfg.acc_cfg[1].station_cfg[0].port_cfg[0].tl_cfg)

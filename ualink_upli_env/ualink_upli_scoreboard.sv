@@ -4,7 +4,10 @@
 // ============================================================================
 // [upli-sb] UPLI write/read data integrity scoreboard
 //
-//   One scoreboard per direction, e.g. sb_a2b for accelerator A's requests:
+//   One scoreboard per direction and station, e.g. sb_a2b for accelerator A's requests
+//   on station 0. The ports of the station are kept apart, tags are unique per port (spec
+//   2.7.4.2). The target's memory is shared by all stations; each scoreboard checks the
+//   bytes that were written through its own station.
 //     req_export : requester link (A0), from A's originator monitor
 //     tgt_export : target link (B1), from B's completer monitor
 //     tgt_cfg    : B's completer config (auto_response, cfg.mem)
@@ -16,6 +19,8 @@
 //     - response type: Read/AtomicR -> RdRsp, everything else -> WrRsp; a Write
 //       Message as its type in ReqMetaData says [spec-fix]
 //     - a Request does not cross a 256-byte boundary (spec 2.7.4) [spec-fix]
+//     - all Requests to one 256-byte region use the same port (spec 2.7.9) [ports]
+//     - Requests carry the accelerator IDs of the config, req_acc_id / tgt_acc_id [acc-id]
 //     - RdRsp beats: count = 64-byte blocks the Read touches, RdRspOffset 0,1,2..,
 //       RdRspLast on the last beat only, RdRspNumBeats the same on all beats
 //     - OrigData beats: count = ReqNumBeats+1, OrigDataOffset, OrigDataLast
@@ -25,7 +30,7 @@
 //
 //   Data integrity (end to end, A0 -> B1 -> A0):
 //     - each Request seen on B1 must match the one A sent on A0 (same tag):
-//       command, address, length, beats, byte enables, enabled data bytes
+//       command, accelerator IDs, address, length, beats, byte enables, enabled data bytes
 //     - reference memory (ref_mem, one byte per address) is updated with A's
 //       write data when the Write reaches B1, in the order B receives them
 //       (Write/WriteFull, bytes with ByteEn = 1, address
@@ -44,6 +49,21 @@
 // ============================================================================
 
 typedef class ualink_upli_scoreboard;
+
+// ----------------------------------------------------------------------------
+// [ports] which station and port each 256-byte region uses. The scoreboards of all
+// stations of one direction share it.
+// ----------------------------------------------------------------------------
+class ualink_upli_region_map;
+  protected int port_of[bit [55:0]];
+  // 1 = first use, or the same port as before. Otherwise used says which one it was.
+  function bit check(bit [63:0] addr, int station, int port, output string used);
+    int now = 4 * station + port;
+    if (!port_of.exists(addr[63:8])) port_of[addr[63:8]] = now;
+    used = $sformatf("station %0d port %0d", port_of[addr[63:8]] / 4, port_of[addr[63:8]] % 4);
+    return port_of[addr[63:8]] == now;
+  endfunction
+endclass: ualink_upli_region_map
 
 // ----------------------------------------------------------------------------
 // one Request (with its write data) or one response (with its read data)
@@ -83,7 +103,16 @@ class ualink_upli_sb_item;
   endfunction
 
   function string id_s();
-    return $sformatf("%s Tag=0x%03h Addr=0x%0h", cmd_s(), tag, addr);
+    return $sformatf("%s Port=%0d Tag=0x%03h Addr=0x%0h", cmd_s(), port, tag, addr);
+  endfunction
+
+  // [ports] index of the request in the lists: the same tag may be in use on another port
+  function int key();
+    return make_key(port, tag);
+  endfunction
+
+  static function int make_key(int port, int tag);
+    return (port << 16) | tag;
   endfunction
 endclass: ualink_upli_sb_item
 
@@ -91,7 +120,6 @@ endclass: ualink_upli_sb_item
 // expected read data, taken when the Read reached the target link
 // ----------------------------------------------------------------------------
 class ualink_upli_sb_exp;
-  int        tag;
   bit [63:0] addr;
   int        beats;
   bit [`UPLI_MAX_RD_RSP_DATA_WIDTH-1:0]     data[$];
@@ -109,10 +137,10 @@ class ualink_upli_sb_link;
   bit                    is_req_side;   // 1: requester link, 0: target link
   ualink_upli_scoreboard sb;
 
-  protected ualink_upli_sb_item     outst[int][$];  // waiting for a response, by tag
-  protected ualink_upli_sb_item     wr_q[$];        // writes still collecting OrigData
-  protected ualink_upli_transaction held_q[$];      // data beats seen before their Request
-  protected ualink_upli_sb_item     rd_asm[int];    // RdRsp beats being collected, by tag
+  protected ualink_upli_sb_item     outst[int][$];  // waiting for a response, by key()
+  protected ualink_upli_sb_item     wr_q[4][$];     // writes still collecting OrigData, per port
+  protected ualink_upli_transaction held_q[4][$];   // data beats seen before their Request
+  protected ualink_upli_sb_item     rd_asm[int];    // RdRsp beats being collected, by key()
 
   int unsigned n_req, n_odata, n_wrrsp, n_rdrsp, n_rdrsp_beats;
 
@@ -161,26 +189,29 @@ class ualink_upli_sb_link;
         (r.addr >> 8) != ((r.addr + r.bytes - 1) >> 8))
       sb.link_err(this, $sformatf("256-BYTE BOUNDARY: %s with %0d byte(s) crosses it (spec 2.7.4)", r.id_s(), r.bytes));
 
-    if (!outst.exists(r.tag)) outst[r.tag] = {};
-    if (outst[r.tag].size() > 0) sb.dup_tag(this, r, outst[r.tag][0]);
-    outst[r.tag].push_back(r);
+    if (is_req_side) sb.check_route(this, r);
+
+    if (!outst.exists(r.key())) outst[r.key()] = {};
+    if (outst[r.key()].size() > 0) sb.dup_tag(this, r, outst[r.key()][0]);
+    outst[r.key()].push_back(r);
 
     if (r.has_data) begin
-      wr_q.push_back(r);
-      while (held_q.size() > 0 && wr_q.size() > 0) on_odata(held_q.pop_front());
+      wr_q[r.port].push_back(r);
+      while (held_q[r.port].size() > 0 && wr_q[r.port].size() > 0) on_odata(held_q[r.port].pop_front());
     end else
       sb.req_done(this, r);
   endfunction
 
-  // ---- OrigData beat: belongs to the oldest write still collecting data -------
+  // ---- OrigData beat: belongs to the oldest write still collecting data on its port
   protected function void on_odata(ualink_upli_transaction t);
     ualink_upli_sb_item r;
-    int b;
-    if (wr_q.size() == 0) begin   // its Request is sampled later in this cycle
-      held_q.push_back(t);
+    int b, p;
+    p = int'(t.orig_data_port_id);
+    if (wr_q[p].size() == 0) begin   // its Request is sampled later in this cycle
+      held_q[p].push_back(t);
       return;
     end
-    r = wr_q[0];
+    r = wr_q[p][0];
     n_odata++;
     r.data.push_back(t.orig_data.size() > 0 ? t.orig_data[0] : '0);
     r.be.push_back(t.orig_data_byte_en.size() > 0 ? t.orig_data_byte_en[0] : '0);
@@ -198,18 +229,18 @@ class ualink_upli_sb_link;
       sb.link_err(this, $sformatf("LAST MISSING: %s beat %0d of %0d has no OrigDataLast",
                                   r.id_s(), b, r.exp_beats));
     if (t.orig_data_last || r.data.size() >= r.exp_beats) begin
-      void'(wr_q.pop_front());
+      void'(wr_q[p].pop_front());
       sb.req_done(this, r);
     end
   endfunction
 
-  // oldest outstanding request with this tag (pop = remove it)
-  protected function ualink_upli_sb_item find_req(int tag, bit pop);
-    if (!outst.exists(tag) || outst[tag].size() == 0) return null;
-    find_req = outst[tag][0];
+  // oldest outstanding request with this port and tag (pop = remove it)
+  protected function ualink_upli_sb_item find_req(int key, bit pop);
+    if (!outst.exists(key) || outst[key].size() == 0) return null;
+    find_req = outst[key][0];
     if (pop) begin
-      void'(outst[tag].pop_front());
-      if (outst[tag].size() == 0) outst.delete(tag);
+      void'(outst[key].pop_front());
+      if (outst[key].size() == 0) outst.delete(key);
     end
   endfunction
 
@@ -218,15 +249,15 @@ class ualink_upli_sb_link;
     ualink_upli_sb_item r;
     int tag = int'(t.wr_rsp_tag);
     n_wrrsp++;
-    r = find_req(tag, 1);
+    r = find_req(ualink_upli_sb_item::make_key(int'(t.wr_rsp_port_id), tag), 1);
     if (r == null) begin
-      sb.link_err(this, $sformatf("NO MATCHING REQUEST: WrRsp Tag=0x%03h, no request with this tag is outstanding (wrong tag, or a second response)", tag));
+      sb.link_err(this, $sformatf("NO MATCHING REQUEST: WrRsp Port=%0d Tag=0x%03h, no request with this tag is outstanding (wrong tag, or a second response)", t.wr_rsp_port_id, tag));
       return;
     end
     if (r.is_rd)
       sb.link_err(this, $sformatf("WRONG RESPONSE TYPE: WrRsp for %s (expected RdRsp)", r.id_s()));
-    foreach (wr_q[i])
-      if (wr_q[i] == r)
+    foreach (wr_q[r.port][i])
+      if (wr_q[r.port][i] == r)
         sb.link_err(this, $sformatf("EARLY RESPONSE: WrRsp for %s before all its write data arrived", r.id_s()));
     if (t.wr_rsp_status != 0)
       sb.link_err(this, $sformatf("STATUS: WrRsp for %s has WrRspStatus 0x%0h", r.id_s(), t.wr_rsp_status));
@@ -241,18 +272,20 @@ class ualink_upli_sb_link;
     ualink_upli_sb_item rsp, r;
     int tag = int'(t.rd_rsp_tag);
     int b, nb;
+    int k = ualink_upli_sb_item::make_key(int'(t.rd_rsp_port_id), tag);
     n_rdrsp_beats++;
-    if (!rd_asm.exists(tag)) begin
+    if (!rd_asm.exists(k)) begin
       rsp = new();
       rsp.t             = $realtime;
       rsp.tag           = tag;
+      rsp.port          = int'(t.rd_rsp_port_id);
       rsp.status        = int'(t.rd_rsp_status);
       rsp.rsp_num_beats = int'(t.rd_rsp_num_beats);
       rsp.src_id        = int'(t.rd_rsp_src_phys_acc_id);
       rsp.dst_id        = int'(t.rd_rsp_dst_phys_acc_id);
-      rd_asm[tag] = rsp;
+      rd_asm[k] = rsp;
     end
-    rsp = rd_asm[tag];
+    rsp = rd_asm[k];
     rsp.data.push_back(t.rd_rsp_data.size() > 0 ? t.rd_rsp_data[0] : '0);
     b  = rsp.data.size() - 1;
     nb = rsp.rsp_num_beats + 1;
@@ -271,17 +304,17 @@ class ualink_upli_sb_link;
     if (!t.rd_rsp_last && rsp.data.size() >= nb)
       rsp.notes.push_back($sformatf("LAST MISSING: beat %0d of %0d has no RdRspLast", b, nb));
     if (t.rd_rsp_last || rsp.data.size() >= nb) begin
-      rd_asm.delete(tag);
+      rd_asm.delete(k);
       n_rdrsp++;
       rd_rsp_complete(rsp);
     end
   endfunction
 
   protected function void rd_rsp_complete(ualink_upli_sb_item rsp);
-    ualink_upli_sb_item r = find_req(rsp.tag, 1);
+    ualink_upli_sb_item r = find_req(rsp.key(), 1);
     if (r == null) begin
-      sb.link_err(this, $sformatf("NO MATCHING REQUEST: RdRsp Tag=0x%03h (%0d beat(s)), no request with this tag is outstanding (wrong tag, or a second response)",
-                                  rsp.tag, rsp.data.size()));
+      sb.link_err(this, $sformatf("NO MATCHING REQUEST: RdRsp Port=%0d Tag=0x%03h (%0d beat(s)), no request with this tag is outstanding (wrong tag, or a second response)",
+                                  rsp.port, rsp.tag, rsp.data.size()));
       return;
     end
     foreach (rsp.notes[i]) sb.link_err(this, $sformatf("%s (RdRsp for %s)", rsp.notes[i], r.id_s()));
@@ -301,17 +334,20 @@ class ualink_upli_sb_link;
   // ---- end of test -----------------------------------------------------------------
   // requests still waiting for a response, writes still waiting for data
   function void outstanding(ref string lines[$]);
-    foreach (outst[tag])
-      foreach (outst[tag][i])
-        lines.push_back($sformatf("%s: %s sent at %.3f ns has no response", name, outst[tag][i].id_s(),
-                                  outst[tag][i].t / 1ns));
-    foreach (wr_q[i])
-      lines.push_back($sformatf("%s: %s has %0d of %0d write data beat(s)", name, wr_q[i].id_s(),
-                                wr_q[i].data.size(), wr_q[i].exp_beats));
-    foreach (rd_asm[tag])
-      lines.push_back($sformatf("%s: RdRsp Tag=0x%03h stopped after %0d beat(s)", name, tag, rd_asm[tag].data.size()));
-    if (held_q.size() > 0)
-      lines.push_back($sformatf("%s: %0d OrigData beat(s) with no Write Request", name, held_q.size()));
+    foreach (outst[k])
+      foreach (outst[k][i])
+        lines.push_back($sformatf("%s: %s sent at %.3f ns has no response", name, outst[k][i].id_s(),
+                                  outst[k][i].t / 1ns));
+    foreach (wr_q[p])
+      foreach (wr_q[p][i])
+        lines.push_back($sformatf("%s: %s has %0d of %0d write data beat(s)", name, wr_q[p][i].id_s(),
+                                  wr_q[p][i].data.size(), wr_q[p][i].exp_beats));
+    foreach (rd_asm[k])
+      lines.push_back($sformatf("%s: RdRsp Port=%0d Tag=0x%03h stopped after %0d beat(s)", name,
+                                rd_asm[k].port, rd_asm[k].tag, rd_asm[k].data.size()));
+    foreach (held_q[p])
+      if (held_q[p].size() > 0)
+        lines.push_back($sformatf("%s: port %0d has %0d OrigData beat(s) with no Write Request", name, p, held_q[p].size()));
   endfunction
 
 endclass: ualink_upli_sb_link
@@ -336,6 +372,10 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
   string             req_link_name = "A0";
   string             tgt_link_name = "B1";
   ualink_upli_config tgt_cfg;              // target completer config: auto_response, mem
+  int                station       = 0;    // [ports]
+  int                req_acc_id    = -1;   // [acc-id] accelerator IDs that the Requests must
+  int                tgt_acc_id    = -1;   //          carry, -1 = not checked
+  ualink_upli_region_map regions;          // [ports] shared by the stations of this direction
 
   // ---- knobs -----------------------------------------------------------------
   bit                dup_tag_is_error = 0; // duplicate outstanding tag: 0 = warning
@@ -345,8 +385,8 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
   // ---- state -----------------------------------------------------------------
   protected ualink_upli_sb_link req_link, tgt_link;
   protected bit [7:0]           ref_mem[bit [63:0]];
-  protected ualink_upli_sb_item fwd_q[int][$];   // sent on the requester link, not yet on the target link
-  protected ualink_upli_sb_exp  exp_rd[int][$];  // expected read data, by tag
+  protected ualink_upli_sb_item fwd_q[int][$];   // sent on the requester link, not yet on the target link, by key()
+  protected ualink_upli_sb_exp  exp_rd[int][$];  // expected read data, by key()
 
   // ---- statistics --------------------------------------------------------------
   int unsigned n_errors, n_warnings;
@@ -356,6 +396,7 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
 
   function new(string name = "ualink_upli_scoreboard", uvm_component parent = null);
     super.new(name, parent);
+    regions = new();
   endfunction
 
   virtual function void build_phase(uvm_phase phase);
@@ -390,6 +431,17 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
     `uvm_error("UPLI_SB", $sformatf("[%s] %s", dir_name, msg))
   endfunction
 
+  // [ports] [acc-id] a Request on the requester link: right port, right accelerator IDs
+  function void check_route(ualink_upli_sb_link l, ualink_upli_sb_item r);
+    string used;
+    if (!regions.check(r.addr, station, r.port, used))
+      link_err(l, $sformatf("PORT OF REGION: %s is on station %0d port %0d, but this 256-byte region was used on %s before (spec 2.7.9)",
+                            r.id_s(), station, r.port, used));
+    if ((req_acc_id >= 0 && r.src_id != req_acc_id) || (tgt_acc_id >= 0 && r.dst_id != tgt_acc_id))
+      link_err(l, $sformatf("ACCELERATOR ID: %s has Src/Dst 0x%03h/0x%03h, the config says 0x%03h/0x%03h",
+                            r.id_s(), r.src_id, r.dst_id, req_acc_id, tgt_acc_id));
+  endfunction
+
   function void dup_tag(ualink_upli_sb_link l, ualink_upli_sb_item r, ualink_upli_sb_item old);
     string msg = $sformatf("[%s %s] DUPLICATE TAG: %s while %s (sent at %.3f ns) is still outstanding; responses are matched oldest first",
                            dir_name, l.name, r.id_s(), old.id_s(), old.t / 1ns);
@@ -416,14 +468,14 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
   function void req_done(ualink_upli_sb_link l, ualink_upli_sb_item r);
     ualink_upli_sb_item s;
     if (l.is_req_side) begin
-      if (!fwd_q.exists(r.tag)) fwd_q[r.tag] = {};
-      fwd_q[r.tag].push_back(r);
+      if (!fwd_q.exists(r.key())) fwd_q[r.key()] = {};
+      fwd_q[r.key()].push_back(r);
       return;
     end
     // target link: it must be a request the requester sent
-    if (fwd_q.exists(r.tag) && fwd_q[r.tag].size() > 0) begin
-      s = fwd_q[r.tag].pop_front();
-      if (fwd_q[r.tag].size() == 0) fwd_q.delete(r.tag);
+    if (fwd_q.exists(r.key()) && fwd_q[r.key()].size() > 0) begin
+      s = fwd_q[r.key()].pop_front();
+      if (fwd_q[r.key()].size() == 0) fwd_q.delete(r.key());
       n_fwd++;
       compare_fwd(s, r);
     end else begin
@@ -434,8 +486,8 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
     // the requester's version is what memory must end up holding
     if (s.cmd inside {'h28, 'h29}) apply_write(s, r.err);
     if (s.is_rd) begin
-      if (!exp_rd.exists(s.tag)) exp_rd[s.tag] = {};
-      exp_rd[s.tag].push_back(snapshot(s));
+      if (!exp_rd.exists(s.key())) exp_rd[s.key()] = {};
+      exp_rd[s.key()].push_back(snapshot(s));
     end
   endfunction
 
@@ -444,6 +496,8 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
     string d[$];
     int    nb, bad;
     if (s.cmd       != r.cmd)       d.push_back($sformatf("Cmd 0x%02h -> 0x%02h", s.cmd, r.cmd));
+    if (s.src_id != r.src_id || s.dst_id != r.dst_id)   // [acc-id] spec 2.4: unchanged end to end
+      d.push_back($sformatf("Src/Dst ID 0x%03h/0x%03h -> 0x%03h/0x%03h", s.src_id, s.dst_id, r.src_id, r.dst_id));
     if (s.addr      != r.addr)      d.push_back($sformatf("Addr 0x%0h -> 0x%0h", s.addr, r.addr));
     if (s.len       != r.len)       d.push_back($sformatf("ReqLen %0d -> %0d", s.len, r.len));
     if (s.meta      != r.meta)      d.push_back($sformatf("ReqMetaData 0x%02h -> 0x%02h", s.meta, r.meta));   // [spec-fix]
@@ -496,7 +550,6 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
     bit [7:0]  v;
     bit [`UPLI_MAX_RD_RSP_DATA_WIDTH-1:0]     d;
     bit [(`UPLI_MAX_RD_RSP_DATA_WIDTH/8)-1:0] k;
-    e.tag   = s.tag;
     e.addr  = s.addr;
     e.beats = s.exp_beats;
     if (s.cmd == 'h2A) begin   // [spec-fix] answer to a Write Message: not memory data
@@ -536,18 +589,18 @@ class ualink_upli_scoreboard extends uvm_scoreboard;
     int    bad = 0, nb;
     bit [7:0] got, exp;
 
-    if (!exp_rd.exists(r.tag) || exp_rd[r.tag].size() == 0) begin
+    if (!exp_rd.exists(r.key()) || exp_rd[r.key()].size() == 0) begin
       sb_err($sformatf("NO EXPECTED DATA: RdRsp for %s on %s, but this Read never reached %s",
                        r.id_s(), l.name, tgt_link_name));
       return;
     end
     if (l.is_req_side) begin
-      e = exp_rd[r.tag].pop_front();
-      if (exp_rd[r.tag].size() == 0) exp_rd.delete(r.tag);
+      e = exp_rd[r.key()].pop_front();
+      if (exp_rd[r.key()].size() == 0) exp_rd.delete(r.key());
       where = $sformatf("end to end, on %s (after the TL path)", l.name);
       n_reads_e2e++;
     end else begin
-      e = exp_rd[r.tag][0];
+      e = exp_rd[r.key()][0];
       e.tgt_checked = 1;
       where = $sformatf("at the target completer, on %s", l.name);
       n_reads_tgt++;

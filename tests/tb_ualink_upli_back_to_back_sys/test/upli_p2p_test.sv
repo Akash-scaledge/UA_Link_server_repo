@@ -34,6 +34,7 @@ class upli_p2p_test extends ualink_upli_base_test;
     m_cfg_b.comp_cfg[0].auto_response                             = 1;   // B answers
     m_tl_cfg_b.orig_cfg[0].max_number_of_pool_wr_rsp_credit[0]    = 4;   // TL-B accepts B's responses
     m_tl_cfg_b.orig_cfg[0].max_number_of_pool_rd_rsp_credit[0]    = 8;
+    timeout    = 3us * m_sys_cfg.num_ports();   // [ports] a narrower port is slower
     a_rsp_fifo = new("a_rsp_fifo", this);
   endfunction
 

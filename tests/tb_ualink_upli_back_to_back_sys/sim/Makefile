@@ -139,7 +139,7 @@ RUN_OPTS := \
 # Targets
 ###############################################################################
 # [upli-trace] SIM_ARGS="..." passes extra plusargs to simv
-#              (the transaction log upli_A2B.log / upli_B2A.log is always written)
+#              (the transaction logs upli_from_acc<ID>_s<station>.log are always written)
 RUN_OPTS += $(SIM_ARGS)
 
 all: check clean comp run
@@ -202,7 +202,8 @@ DL_TESTS := \
  upli_bidir_test \
  ualink_tl_flit_test \
  ualink_tl_bidir_rand_test \
- ualink_sys_config_test
+ ualink_sys_config_test \
+ ualink_multi_port_test
 
 # No traffic from A to B: the base test and the tests of single TL blocks
 OTHER_TESTS := \
@@ -238,11 +239,16 @@ endef
 
 RESULT = echo "$@, seed $(SEED): $$failed of $$runs runs failed"; [ $$failed -eq 0 ]
 
-# Every test, as "make run" runs it: no errors on the link
+# Every test, as "make run" runs it: no errors on the link. Then the test of all ports with
+# other numbers of stations and ports.
 regress: comp
 	@$(TRY); \
 	for test in $(DL_TESTS);    do try clean $$test "FLITs through the DL: [1-9]"; done; \
 	for test in $(OTHER_TESTS); do try clean $$test "UVM Report"; done; \
+	try ports_1x1 ualink_multi_port_test "all 64 Requests were answered"  +NUM_STATIONS=1 +NUM_PORTS=1; \
+	try ports_1x4 ualink_multi_port_test "all 256 Requests were answered" +NUM_STATIONS=1 +NUM_PORTS=4; \
+	try ports_2x1 ualink_multi_port_test "all 128 Requests were answered" +NUM_STATIONS=2 +NUM_PORTS=1; \
+	try ports_2x2 ualink_multi_port_test "all 256 Requests were answered" +NUM_STATIONS=2 +NUM_PORTS=2; \
 	$(RESULT)
 
 # CRC errors on the link: 5% of all DL Flits, then one DL Flit. The replay repairs them.
@@ -292,3 +298,4 @@ help:
 	@echo "  SIM_ARGS=<plusargs>, for example:"
 	@echo "    +DL_CORRUPT_RATE=<n of 1000>"
 	@echo "    +DL_CORRUPT_FLIT=<n>  +DL_DELAY=<flit times>"
+	@echo "    +NUM_STATIONS=<n>  +NUM_PORTS=<1|2|4 per station>   (default 2 and 4)"
