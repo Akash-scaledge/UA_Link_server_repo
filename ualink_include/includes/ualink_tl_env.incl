@@ -11,8 +11,6 @@
 `include "ualink_tl_control_codec.sv"
 `include "ualink_tl_data_codec.sv"
 `include "ualink_tl_credit_mgr.sv"
-`include "ualink_tl_callback.sv"
-`include "ualink_tl_err_injector.sv"
 `include "ualink_tl_tx_flit_transactor.sv"
 `include "ualink_tl_rx_flit_transactor.sv"
 `include "ualink_tl_core.sv"

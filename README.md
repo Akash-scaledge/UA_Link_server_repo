@@ -302,7 +302,7 @@ or `cd` into that `sim` folder and use plain `make <target>`.
 | `make vcd` | recompiles with `DUMP_VCD` and runs → `upli.vcd` |
 | `make regress` | compiles, runs every test once with `SEED`, prints `PASSED` / `FAILED` for each <!-- [dl] --> |
 | `make regress_dl_err` | the same with CRC errors on the link: 5% of all DL Flits, then one DL Flit |
-| `make regress_inj` | one error per run from the injectors of UPLI, TL and DL <!-- [callback] --> |
+| `make regress_inj` | one error per run from the injectors of UPLI and DL <!-- [callback] --> |
 | `make help` | lists targets and variables |
 
 | Variable | Default | Meaning |
@@ -489,7 +489,7 @@ release) from then on goes out with that parity signal inverted, once. Example:
 
 ### Callbacks and error injectors <!-- [callback] -->
 
-Each layer has UVM callbacks, so a test can look at, change or drop what passes through, without a
+UPLI and DL have UVM callbacks, so a test can look at, change or drop what passes through, without a
 factory override and without a change in the VIP. Extend the callback class of the layer, override the
 hooks you need, and add the object to one component:
 
@@ -497,8 +497,6 @@ hooks you need, and add the object to one component:
 |---|---|---|---|
 | UPLI | `ualink_upli_callback` | `ualink_upli_orig_drv_cbs::add(agent.orig_driver, cb)`, `ualink_upli_comp_drv_cbs::add(agent.comp_driver, cb)` | sending: `pre_queue` (can drop), `pre_drive`, `pre_data_beat`, `pre_parity`, `pre_credit`, `post_drive`; receiving: `post_receive` (can drop) |
 | UPLI | `ualink_upli_callback` | `ualink_upli_orig_mon_cbs::add(agent.orig_monitor, cb)`, `ualink_upli_comp_mon_cbs::add(agent.comp_monitor, cb)` | `post_monitor`, only to observe |
-| TL | `ualink_tl_callback` | `ualink_tl_tx_cbs::add(tl_env.tl_core.tx_transactor, cb)` | `pre_send_packet` (can drop), `pre_encode`, `pre_send_flit` (can drop), `post_send_packet` |
-| TL | `ualink_tl_callback` | `ualink_tl_rx_cbs::add(tl_env.tl_core.rx_transactor, cb)` | `pre_receive_flit` (can drop), `post_receive_packet` (can drop) |
 | DL | `ualink_dl_callback` | `ualink_dl_cbs::add(m_env.dl_a, cb)` | `pre_send_flit`, `pre_receive_flit`, `pre_deliver_tl_flit` (all can drop), `link_changed` |
 
 The error injectors are ready-made callbacks. Choose a `kind`, then arm the `trigger`:
@@ -514,12 +512,11 @@ inj.trigger.arm_rate(20);     // or 20 of 1000, until inj.trigger.disarm()
 | Injector | Kinds |
 |---|---|
 | `ualink_upli_err_injector` (`UPLI_INJ_*`) | `PARITY`, `POISON`, `DATA_BIT`, `BAD_OFFSET`, `NO_LAST`, `BAD_STATUS`, `BAD_TAG`, `DROP`, `LOSE_CREDIT`, `EXTRA_CREDIT` |
-| `ualink_tl_err_injector` (`TL_INJ_*`), for the TX side | `FLIT_BIT`, `DROP_FLIT`, `BAD_FTYPE`, `BAD_CMD`, `BAD_STATUS`, `BAD_TAG`, `POISON`, `DATA_BIT`, `DROP_PACKET`, `LOSE_CREDITS` |
 | `ualink_dl_err_injector` (`UALINK_DL_INJ_*`) | `CRC`, `DROP`, `BAD_SEQ`, `BAD_OP`, `TL_FLIT_BIT` |
 
 - The other fields of an injector (`beat_no`, `bit_no`, `status`, `tag_xor`, `sel`, ...) give the details;
   they are explained in its file. `trigger.n_hit` counts the errors sent, and each one is logged with ID
-  `UPLI_INJ`, `TL_INJ` or `DL_INJ`.
+  `UPLI_INJ` or `DL_INJ`.
 - UPLI parity is calculated after the hooks, so only `UPLI_INJ_PARITY` gives a parity error.
   `cfg.parity_err_inj` still works.
 - The DL hooks are outside the DL's own checkers: an injected error is an error on the line.
@@ -623,7 +620,7 @@ B1 (`rd_rsp_tag` / `wr_rsp_tag`), then A0 (`rd_rsp_tag` / `wr_rsp_tag`).
 | `ualink_tl_adapter_test` | none | every UPLI field survives UPLI → FLITs → UPLI, for all commands |
 | `ualink_tl_flow_control_test` | none | credit limits per class, Pool and VC, returns, reset, random soak, lost and surplus credits |
 | `ualink_tl_tx_pack_test` | none | TX packer |
-| `upli_err_inj_test`, `ualink_tl_err_inj_test`, `ualink_dl_err_inj_test` | `upli_sb_rand_seq` | Clean traffic, one error chosen by `+INJ=<name>`, then clean traffic again if the link survives it. The VIP must report exactly what is expected (names: `UPLI_INJ`, `TL_INJ`, `DL_INJ` in the Makefile) <!-- [callback] --> |
+| `upli_err_inj_test`, `ualink_dl_err_inj_test` | `upli_sb_rand_seq` | Clean traffic, one error chosen by `+INJ=<name>`, then clean traffic again if the link survives it. The VIP must report exactly what is expected (names: `UPLI_INJ`, `DL_INJ` in the Makefile) <!-- [callback] --> |
 
 ---
 
@@ -814,7 +811,7 @@ Defines in `ualink_upli_defines.sv`: `UPLI_MAX_*_WIDTH` (signal widths),
 | Compressed fields, vendor defined commands, several fields per control half on TX, authentication, PL | Not yet |
 | DL below each TL, with link level replay | Done — in every test, `make regress_dl_err` for CRC errors <!-- [dl] --> |
 | Parity generation and checking | Done (`upli_parity_test`, `upli_parity_drop_test`) — all 20 signals, data poisoning, Drop Mode per agent; no Isolation Mode <!-- [parity] --> |
-| UVM callbacks and error injectors in UPLI, TL and DL | Done (`make regress_inj`) <!-- [callback] --> |
+| UVM callbacks and error injectors in UPLI and DL | Done (`make regress_inj`) <!-- [callback] --> |
 | Multi-port (X2_2 / X1_4) | Not yet — config arrays are sized by width, not port count |
 
 Other known issues:

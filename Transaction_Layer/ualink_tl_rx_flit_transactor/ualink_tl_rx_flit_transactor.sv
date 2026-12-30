@@ -23,7 +23,6 @@
 class ualink_tl_rx_flit_transactor extends uvm_component;
 
   `uvm_component_utils(ualink_tl_rx_flit_transactor)
-  `uvm_register_cb(ualink_tl_rx_flit_transactor, ualink_tl_callback)
 
   uvm_analysis_imp  #(ualink_tl_transaction, ualink_tl_rx_flit_transactor) flit_export;
   uvm_analysis_port #(ualink_tl_packet) pkt_ap;
@@ -63,14 +62,6 @@ class ualink_tl_rx_flit_transactor extends uvm_component;
   endfunction
 
   virtual function void write(ualink_tl_transaction t);
-    ualink_tl_transaction c;
-    bit drop;
-    if (!$cast(c, t.clone())) `uvm_fatal("TL_RX", "clone failed")   // t may have other readers
-    `uvm_do_callbacks(ualink_tl_rx_flit_transactor, ualink_tl_callback, pre_receive_flit(this, c, drop))
-    if (!drop) receive_flit(c);
-  endfunction
-
-  protected virtual function void receive_flit(ualink_tl_transaction t);
     logic [255:0] lo, up;
     if (stopped) begin
       n_lost++;
@@ -219,7 +210,6 @@ class ualink_tl_rx_flit_transactor extends uvm_component;
   protected virtual function void deliver();
     ualink_tl_packet p;
     string err;
-    bit drop;
     while (!stopped && pend_q.size() > 0 && halves.size() == pend_q[0].num_data_halves()) begin
       p   = pend_q.pop_front();
       err = ualink_tl_data_codec::join_halves(p, halves, is_msg);
@@ -233,9 +223,7 @@ class ualink_tl_rx_flit_transactor extends uvm_component;
       else            n_req++;
       `uvm_info("TL_RX", p.convert2string(), UVM_MEDIUM)
       if (crd != null && cfg.fc_enable) crd.on_rx_packet(p);
-      drop = 0;
-      `uvm_do_callbacks(ualink_tl_rx_flit_transactor, ualink_tl_callback, post_receive_packet(this, p, drop))
-      if (!drop) pkt_ap.write(p);
+      pkt_ap.write(p);
     end
   endfunction
 
@@ -249,7 +237,5 @@ class ualink_tl_rx_flit_transactor extends uvm_component;
   endfunction
 
 endclass: ualink_tl_rx_flit_transactor
-
-typedef uvm_callbacks #(ualink_tl_rx_flit_transactor, ualink_tl_callback) ualink_tl_rx_cbs;
 
 `endif // UALINK_TL_RX_FLIT_TRANSACTOR_SV

@@ -17,7 +17,6 @@
  class ualink_tl_tx_flit_transactor extends uvm_component;
 
   `uvm_component_utils(ualink_tl_tx_flit_transactor)
-  `uvm_register_cb(ualink_tl_tx_flit_transactor, ualink_tl_callback)
 
   // Outgoing packed TL flits
   uvm_analysis_port #(ualink_tl_transaction) flit_ap;
@@ -41,9 +40,6 @@
 
   // hand over one request or response; it is sent when its turn and credits come
   virtual function void put(ualink_tl_packet p);
-    bit drop;
-    `uvm_do_callbacks(ualink_tl_tx_flit_transactor, ualink_tl_callback, pre_send_packet(this, p, drop))
-    if (drop) return;
     if (p.is_rsp()) rsp_q.push_back(p);
     else            req_q.push_back(p);
   endfunction
@@ -99,9 +95,7 @@
     else if (!crd.take(p)) return 0;
     void'(q.pop_front());
     req_was_last = !p.is_rsp();
-    `uvm_do_callbacks(ualink_tl_tx_flit_transactor, ualink_tl_callback, pre_encode(this, p))
     busy = publish_packet(p);
-    `uvm_do_callbacks(ualink_tl_tx_flit_transactor, ualink_tl_callback, post_send_packet(this, p, busy))
     return 1;
   endfunction
 
@@ -130,13 +124,11 @@
   endfunction
 
   protected function void publish_flit(logic [511:0] bits, bit [1:0] msg_ind);
-    bit drop;
     ualink_tl_transaction t = ualink_tl_transaction::type_id::create("flit");
     t.data_64B    = new[1];
     t.data_64B[0] = bits;
     t.msg_ind     = msg_ind;
-    `uvm_do_callbacks(ualink_tl_tx_flit_transactor, ualink_tl_callback, pre_send_flit(this, t, drop))
-    if (!drop) flit_ap.write(t);
+    flit_ap.write(t);
   endfunction
 
   // ---------------------------------------------------------------------------
@@ -230,8 +222,6 @@
   endfunction
 
 endclass 
-
-typedef uvm_callbacks #(ualink_tl_tx_flit_transactor, ualink_tl_callback) ualink_tl_tx_cbs;
 
 // Local TX-only UVM test. No shared package or Makefile changes required.
 `include "ualink_tl_tx_pack_test.sv"

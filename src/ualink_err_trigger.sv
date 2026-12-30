@@ -3,7 +3,7 @@
 
 // ----------------------------------------------------------------------------
 // ualink_err_trigger : decides which candidates an error injector hits. Used by the
-//   injectors of all three layers. A candidate is one thing that the injector could
+//   injectors of UPLI and DL. A candidate is one thing that the injector could
 //   change, for example one OrigData beat; the injector calls fire() for each one.
 //     arm(n, count)   hit candidate n (1 = the next one) and the count - 1 after it
 //     arm_rate(r)     hit r of 1000 candidates at random, until disarm()

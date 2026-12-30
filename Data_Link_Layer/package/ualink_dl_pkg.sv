@@ -12,7 +12,7 @@ package ualink_dl_pkg;
   import uvm_pkg::*;
 
   import ualink_tl_pkg::*;
-  import ualink_upli_pkg::ualink_err_trigger;     // common to the injectors of all layers
+  import ualink_upli_pkg::ualink_err_trigger;     // common to all injectors
 
   // src/
   `include "ualink_dl_types.sv"
