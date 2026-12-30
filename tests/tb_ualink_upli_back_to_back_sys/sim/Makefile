@@ -245,10 +245,10 @@ regress: comp
 	@$(TRY); \
 	for test in $(DL_TESTS);    do try clean $$test "FLITs through the DL: [1-9]"; done; \
 	for test in $(OTHER_TESTS); do try clean $$test "UVM Report"; done; \
-	try ports_1x1 ualink_multi_port_test "all 64 Requests were answered"  +NUM_STATIONS=1 +NUM_PORTS=1; \
-	try ports_1x4 ualink_multi_port_test "all 256 Requests were answered" +NUM_STATIONS=1 +NUM_PORTS=4; \
-	try ports_2x1 ualink_multi_port_test "all 128 Requests were answered" +NUM_STATIONS=2 +NUM_PORTS=1; \
-	try ports_2x2 ualink_multi_port_test "all 256 Requests were answered" +NUM_STATIONS=2 +NUM_PORTS=2; \
+	try ports_1x1 ualink_multi_port_test "all 64 Requests were answered"  "+NUM_STATIONS=1 +NUM_PORTS=1"; \
+	try ports_1x4 ualink_multi_port_test "all 256 Requests were answered" "+NUM_STATIONS=1 +NUM_PORTS=4"; \
+	try ports_2x1 ualink_multi_port_test "all 128 Requests were answered" "+NUM_STATIONS=2 +NUM_PORTS=1"; \
+	try ports_2x2 ualink_multi_port_test "all 256 Requests were answered" "+NUM_STATIONS=2 +NUM_PORTS=2"; \
 	$(RESULT)
 
 # CRC errors on the link: 5% of all DL Flits, then one DL Flit. The replay repairs them.
