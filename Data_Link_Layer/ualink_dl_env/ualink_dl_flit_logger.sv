@@ -12,8 +12,8 @@
 //   rcv_state_imp <- link_status_ap of the receiver
 // Call restart() together with ualink_dl_env.reinit().
 //
-// A flit is printed when its fate is known, always in the order of sending. NOP Flits
-// that repeat each other share one line; +DL_LOG_NOPS=1 prints each of them.
+// Every flit is printed, NOP Flits as well, when its fate is known and in the order of
+// sending. There is no switch.
 // The file starts with a HOW TO READ block and ends with a summary.
 //
 // ualink_dl_flit.id survives the link and a replay. The logger uses it to pair what was
@@ -36,7 +36,7 @@ class ualink_dl_log_rec;
   string         result;          // "" = not known yet
   string         text;            // rest of the line, for events
   string         tl_s;            // TL Flits in it
-  string         rows[$];         // payload
+  string         rows[$];         // payload, each row in the layout ROW
   string         problems[$];     // "** " lines
   string         infos[$];        // "-- " lines
 endclass: ualink_dl_log_rec
@@ -58,7 +58,6 @@ class ualink_dl_flit_logger extends uvm_component;
   int unsigned flit_time_ps = 6400;
 
   protected int fd;
-  protected bit m_all_nops;
 
   // ---- flits whose fate is not known yet, and lines behind them, oldest first
   protected ualink_dl_log_rec m_recs[$];
@@ -72,12 +71,6 @@ class ualink_dl_flit_logger extends uvm_component;
   // ---- receiver ----------------------------------------------------------------
   protected bit [8:0]         m_last_accepted = UALINK_DL_SEQ_DEFAULT;
 
-  // ---- NOP Flits that share one line -------------------------------------------
-  protected ualink_dl_log_rec m_run;
-  protected int unsigned      m_run_n;
-  protected realtime          m_run_last_t;
-  protected string            m_run_ack;                            // "" = only Explicit Flits so far
-
   // ---- statistics ----------------------------------------------------------------
   int unsigned n_new, n_replayed, n_nop;
   int unsigned n_explicit, n_ack, n_request;
@@ -87,7 +80,9 @@ class ualink_dl_flit_logger extends uvm_component;
   protected realtime lat_min, lat_max, lat_sum;
   protected int unsigned lat_n;
 
-  localparam string FMT = "%-10s %13s %13s %8s %-10s %4s %-10s %4s %-9s  %s";
+  // Columns, modelled on a PCIe link log. ROW is the part that an entry has several of.
+  localparam string FMT = "%-5s %13s %13s  %-9s %4s  %-9s %4s  %s  %-10s  %s";
+  localparam string ROW = "%-11s %3s %3s %3s %-35s";
 
   function new(string name = "ualink_dl_flit_logger", uvm_component parent = null);
     super.new(name, parent);
@@ -102,9 +97,7 @@ class ualink_dl_flit_logger extends uvm_component;
   // phases
   // ==========================================================================
   virtual function void start_of_simulation_phase(uvm_phase phase);
-    int unsigned v;
     super.start_of_simulation_phase(phase);
-    if ($value$plusargs("DL_LOG_NOPS=%d", v)) m_all_nops = (v != 0);
     fd = $fopen(file_name, "w");
     if (fd == 0) begin
       `uvm_warning("DL_LOG", {"cannot write ", file_name})
@@ -145,7 +138,7 @@ class ualink_dl_flit_logger extends uvm_component;
   // HOW TO READ block
   // ==========================================================================
   protected function void how_to_read();
-    string h;
+    string h, w;
     $fdisplay(fd, "##################################################################################################");
     $fdisplay(fd, "# UALink DL Flit log : %s   (%s -> %s)", file_name, snd_name, rcv_name);
     $fdisplay(fd, "##################################################################################################");
@@ -154,39 +147,44 @@ class ualink_dl_flit_logger extends uvm_component;
     $fdisplay(fd, "#   Replay Requests in it are about the flits of the OTHER direction (the other dl_*.log).");
     $fdisplay(fd, "#");
     $fdisplay(fd, "#   Dir       sender->receiver");
-    $fdisplay(fd, "#   Sent      time in ns when the sender's DL gave the flit to the PL");
-    $fdisplay(fd, "#   Arrived   time in ns when it reached the receiver's DL,  Lat = Arrived - Sent");
+    $fdisplay(fd, "#   Start     time in ns when the sender's DL gave the flit to the PL");
+    $fdisplay(fd, "#   End       time in ns when it reached the receiver's DL");
     $fdisplay(fd, "#   Type      Payload   : carries TL Flits, sent for the first time");
     $fdisplay(fd, "#             Replay    : the same payload sent again after a Replay Request");
     $fdisplay(fd, "#             NOP       : no payload, fills the link and carries the Ack");
-    $fdisplay(fd, "#             NOP x<n>  : n NOP Flits in a row with the same Seq and Ack, times of the first");
-    $fdisplay(fd, "#                         (+DL_LOG_NOPS=1 prints each one)");
     $fdisplay(fd, "#             LinkState : change of the DL link state,  Reset : both ends restarted");
     $fdisplay(fd, "#   Seq       sequence number 1 to 511. A NOP Flit repeats the number of the last payload flit.");
     $fdisplay(fd, "#             511 is also the value before the first payload flit");
     $fdisplay(fd, "#   Header    Explicit  : the header has the full Seq and no Ack (at least every 7th flit)");
-    $fdisplay(fd, "#             Ack       : acknowledges every flit of the other direction up to number Num");
-    $fdisplay(fd, "#             ReplayReq : asks the other side to send again from number Num");
+    $fdisplay(fd, "#             Ack       : acknowledges every flit of the other direction up to number Ack/Req");
+    $fdisplay(fd, "#             ReplayReq : asks the other side to send again from number Ack/Req");
     $fdisplay(fd, "#             Ack and ReplayReq have only 3 bits of Seq in the header; the log shows all of it");
-    $fdisplay(fd, "#   Num       number of the Ack or Replay Request");
-    $fdisplay(fd, "#   Result    ACCEPTED  : payload taken by the receiver");
+    $fdisplay(fd, "#   Ack/Req   number of the Ack or Replay Request");
+    $fdisplay(fd, "#   TL Flits  row (H): the TL Flits in this DL Flit, row (D): the TL Flit of this row. The same");
+    $fdisplay(fd, "#             numbers as FLIT in tl_*.log (they can differ after a link down or a reset). \"..\" at");
+    $fdisplay(fd, "#             an end: that TL Flit starts in the DL Flit before, or goes on in the next one");
+    $fdisplay(fd, "#   Seg       segment 0 to 4 of the DL Flit,  Idx = first dword of the row in the TL Flit, 0 to 15");
+    $fdisplay(fd, "#   (H)       the 24 bits of the flit header, then the headers of segments 0 to 4, hex");
+    $fdisplay(fd, "#   (D)       payload, 4 dwords per row, DW0 first, hex. (tl_*.log prints DW15 first)");
+    $fdisplay(fd, "#             Sectors without a TL Flit are not used and not printed");
+    $fdisplay(fd, "#   CRC       the CRC as it was sent, CRC0 (byte 636) on the right");
+    $fdisplay(fd, "#   Status    ACCEPTED  : payload taken by the receiver");
     $fdisplay(fd, "#             OK        : NOP Flit arrived without a CRC error (also when the receiver ignored it)");
     $fdisplay(fd, "#             CRC ERROR : damaged on the link, thrown away");
     $fdisplay(fd, "#             DROPPED   : arrived well but not in order, thrown away. It comes again as a Replay");
     $fdisplay(fd, "#             LOST      : never arrived,  IN FLIGHT : still on the way at the end or at a reset");
-    $fdisplay(fd, "#   TL Flits  numbers of the TL Flits in it, the same as FLIT in tl_*.log. \"..\" at an end: that");
-    $fdisplay(fd, "#             TL Flit starts in the DL Flit before, or goes on in the next one");
-    $fdisplay(fd, "#             (after a link down or a reset the numbers can differ from tl_*.log)");
-    $fdisplay(fd, "#   Payload   printed below the first transmission: segment, its header byte (SH), TL Flit, then");
-    $fdisplay(fd, "#             8 sectors (4 bytes each) per row, starting with the TL sector in [ ]");
     $fdisplay(fd, "#   ** ...    a problem with the entry above it. Find them all: grep -F '**' dl_*.log");
     $fdisplay(fd, "#   -- ...    information about the entry above it, not a problem");
-    $fdisplay(fd, "#   Handy     grep -E 'Payload|Replay' (no NOP Flits)   grep -E 'LinkState' (link up and down)");
+    $fdisplay(fd, "#   Handy     grep -v NOP (no NOP Flits)   grep -E 'LinkState' (link up and down)");
     $fdisplay(fd, "#");
-    h = $sformatf(FMT, "Dir", "Sent(ns)", "Arrived(ns)", "Lat(ns)", "Type", "Seq", "Header", "Num", "Result", "TL Flits");
+    w = $sformatf(ROW, "", "", "", "", "Flit Header, Segment Headers 0-4 (H)");
+    h = $sformatf(FMT, "", "Start", "End", "", "Seq", "", "Ack/", w, "", "");
     $fdisplay(fd, "\n%s", h);
+    w = $sformatf(ROW, "TL Flits", "Seg", "Idx", "", "Data (D)       (all values in hex)");
+    h = $sformatf(FMT, "Dir", "Time(ns)", "Time(ns)", "Type", "Num", "Header", "Req", w, "CRC", "Status");
+    $fdisplay(fd, "%s", h);
     h = "";
-    repeat (110) h = {h, "-"};
+    repeat (150) h = {h, "-"};
     $fdisplay(fd, "%s", h);
   endfunction
 
@@ -254,9 +252,10 @@ class ualink_dl_flit_logger extends uvm_component;
       r.kind   = "Replay";
       r.seq_no = first.seq_no;
       r.tl_s   = first.tl_s;
+      r.rows   = first.rows;
       r.infos.push_back($sformatf("first sent at %s ns", ns(first.sent_t)));
       if (!same_payload(t, first.flit))
-        problem(r, "REPLAY DATA: the payload is not the one of the first transmission");
+        problem(r, "REPLAY DATA: the payload is not the one of the first transmission, which is shown here");
       n_replayed++;
     end
     else begin
@@ -311,11 +310,11 @@ class ualink_dl_flit_logger extends uvm_component;
         r.infos.push_back($sformatf("segment %0d: DL message 0x%08h", seg, r.flit.get_sector(ualink_dl_seg_first(seg))));
         used = 1;
       end
-      add_sectors(r, seg, hdr, used);
+      add_sectors(r, seg, used);
       full = (used >= UALINK_DL_HALF_SEGMENT);
-      if (hdr.tl0_present) start_tl(r, seg, hdr, used);
+      if (hdr.tl0_present) start_tl(r, seg, used);
       else if (!full)      used = UALINK_DL_HALF_SEGMENT;
-      if (hdr.tl1_present) start_tl(r, seg, hdr, used);
+      if (hdr.tl1_present) start_tl(r, seg, used);
       any |= hdr.tl0_present | hdr.tl1_present;
     end
     if (any) begin
@@ -330,32 +329,43 @@ class ualink_dl_flit_logger extends uvm_component;
     end
   endfunction
 
-  protected function void start_tl(ualink_dl_log_rec r, int seg, ualink_dl_seg_hdr_t hdr, ref int used);
+  protected function void start_tl(ualink_dl_log_rec r, int seg, ref int used);
     if (m_tl_left > 0 || used >= ualink_dl_seg_sectors(seg))
       problem(r, $sformatf("SEGMENT: segment %0d starts a TL Flit but has no free sector", seg));
     m_tl_no++;
     m_tl_left = UALINK_DL_TL_SECTORS;
-    add_sectors(r, seg, hdr, used);
+    add_sectors(r, seg, used);
+  endfunction
+
+  protected function void add_row(ualink_dl_log_rec r, int seg, int idx, string data);
+    r.rows.push_back($sformatf(ROW, $sformatf("%0d", m_tl_no), $sformatf("%0d", seg), $sformatf("%0d", idx), "(D)", data));
   endfunction
 
   // Takes sectors of the current TL Flit until it or the segment ends.
-  protected function void add_sectors(ualink_dl_log_rec r, int seg, ualink_dl_seg_hdr_t hdr, ref int used);
+  protected function void add_sectors(ualink_dl_log_rec r, int seg, ref int used);
     string s     = "";
     int    n_row = 0;
+    int    idx   = 0;
     while (m_tl_left > 0 && used < ualink_dl_seg_sectors(seg)) begin
-      if (n_row == 0) s = $sformatf("S%0d SH=%02h  TL %-6s [%2s]", seg, hdr, $sformatf("%0d", m_tl_no),
-                                  $sformatf("%0d", UALINK_DL_TL_SECTORS - m_tl_left));
-      s = {s, $sformatf(" %08h", r.flit.get_sector(ualink_dl_seg_first(seg) + used))};
+      if (n_row == 0) begin
+        s   = "";
+        idx = UALINK_DL_TL_SECTORS - m_tl_left;
+      end
+      if (n_row > 0) s = {s, " "};
+      s = {s, $sformatf("%08h", r.flit.get_sector(ualink_dl_seg_first(seg) + used))};
       used++;
       m_tl_left--;
       n_sectors++;
       n_row++;
-      if (n_row == 8) begin
-        r.rows.push_back(s);
+      if (n_row == 4) begin
+        add_row(r, seg, idx, s);
         n_row = 0;
       end
     end
-    if (n_row > 0) r.rows.push_back(s);
+    if (n_row > 0) begin
+      repeat (4 - n_row) s = {s, "   ----  "};
+      add_row(r, seg, idx, s);
+    end
   endfunction
 
   // ==========================================================================
@@ -500,22 +510,15 @@ class ualink_dl_flit_logger extends uvm_component;
       n_in_flight++;
     end
     print_known();
-    print_run();
   endfunction
 
   protected function void print_rec(ualink_dl_log_rec r);
-    if (r.is_nop && !m_all_nops && r.result == "OK" && r.problems.size() == 0 && r.infos.size() == 0) begin
-      add_to_run(r);
-      return;
-    end
-    print_run();
     if (r.flit == null) begin
-      if (fd != 0) $fdisplay(fd, "%-10s %13s %13s %8s %-10s %s", snd_dir(), ns(r.sent_t), "", "", r.kind, r.text);
+      if (fd != 0) $fdisplay(fd, "%-5s %13s %13s  %-9s %s", snd_dir(), ns(r.sent_t), "", r.kind, r.text);
       return;
     end
-    print_line(r, r.kind, r.tl_s, num_s(r.flit), header_s(r.flit));
+    print_line(r);
     if (fd == 0) return;
-    foreach (r.rows[i])     $fdisplay(fd, "%12s%s", "", r.rows[i]);
     foreach (r.problems[i]) $fdisplay(fd, "     ** %s", r.problems[i]);
     foreach (r.infos[i])    $fdisplay(fd, "     -- %s", r.infos[i]);
     if (r.rows.size() + r.problems.size() + r.infos.size() > 0) $fdisplay(fd, "");
@@ -525,45 +528,23 @@ class ualink_dl_flit_logger extends uvm_component;
     return {snd_name.substr(3, snd_name.len() - 1), "->", rcv_name.substr(3, rcv_name.len() - 1)};
   endfunction
 
-  protected function void print_line(ualink_dl_log_rec r, string kind, string tail, string num, string header);
-    string arrived = "-", lat = "-", line;
+  protected function void print_line(ualink_dl_log_rec r);
+    string end_s = "-", line, row;
     if (fd == 0) return;
-    if (r.rx_flit != null) begin
-      arrived = ns(r.arrived_t);
-      lat     = ns(r.arrived_t - r.sent_t);
-    end
-    line = $sformatf(FMT, snd_dir(), ns(r.sent_t), arrived, lat, kind, $sformatf("%0d", r.seq_no), header, num, r.result, tail);
+    if (r.rx_flit != null) end_s = ns(r.arrived_t);
+    row  = $sformatf(ROW, r.tl_s, "", "", "(H)", raw_headers_s(r.flit));
+    line = $sformatf(FMT, snd_dir(), ns(r.sent_t), end_s, r.kind, $sformatf("%0d", r.seq_no), header_s(r.flit), num_s(r.flit), row,
+                     $sformatf("0x%08h", r.flit.get_crc()), r.result);
     $fdisplay(fd, "%s", line);
+    foreach (r.rows[i]) begin
+      line = $sformatf(FMT, "", "", "", "", "", "", "", r.rows[i], "", "");
+      $fdisplay(fd, "%s", line);
+    end
   endfunction
 
-  // NOP Flits with the same number and the same Ack. An Explicit Flit has no Ack and
-  // fits everywhere.
-  protected function void add_to_run(ualink_dl_log_rec r);
-    string ack = r.flit.is_command() ? num_s(r.flit) : "";
-    if (m_run != null && (r.seq_no != m_run.seq_no || (ack != "" && m_run_ack != "" && ack != m_run_ack))) print_run();
-    if (m_run == null) begin
-      m_run     = r;
-      m_run_n   = 0;
-      m_run_ack = "";
-    end
-    if (ack != "") m_run_ack = ack;
-    m_run_n++;
-    m_run_last_t = r.sent_t;
-  endfunction
-
-  protected function void print_run();
-    string kind = "NOP", tail = "", header = "Explicit", num = "-";
-    if (m_run == null) return;
-    if (m_run_n > 1) begin
-      kind = $sformatf("NOP x%0d", m_run_n);
-      tail = $sformatf("last one sent at %s", ns(m_run_last_t));
-    end
-    if (m_run_ack != "") begin
-      header = "Ack";
-      num    = m_run_ack;
-    end
-    print_line(m_run, kind, tail, num, header);
-    m_run = null;
+  protected function string raw_headers_s(ualink_dl_flit flit);
+    raw_headers_s = $sformatf("%06h  ", flit.get_hdr());
+    for (int seg = 0; seg < UALINK_DL_SEGMENTS; seg++) raw_headers_s = {raw_headers_s, $sformatf(" %02h", flit.get_seg_hdr(seg))};
   endfunction
 
   protected function void summary();
