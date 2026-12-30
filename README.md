@@ -64,7 +64,7 @@ UALINK/
 │   ├── ualink_tl_rx_flit_transactor/      64-byte TL flits -> TL packets
 │   └── ualink_tl_adapter/                 UPLI transactions <-> TL packets
 ├── Data_Link_Layer/                       DL endpoint ualink_dl_env, see its README.md <!-- [dl] -->
-├── tests/tb_ualink_dl_back_to_back_sys/   test bench of the DL alone; its env/ has the PL link model
+├── Data_Link_Layer/tb/                    test bench of the DL alone; its env/ has the PL link model
 └── tests/tb_ualink_upli_back_to_back_sys/
     ├── top/ualink_upli_top.sv             clock, reset, interface, run_test()
     ├── hdl/ualink_upli_hdl_wrapper.sv     wires originator[i] <-> completer[i]

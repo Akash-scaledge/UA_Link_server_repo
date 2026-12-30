@@ -36,7 +36,7 @@ INCL := \
  +incdir+$(DL_DIR)/ualink_dl_tx_agent \
  +incdir+$(DL_DIR)/ualink_dl_rx_agent \
  +incdir+$(DL_DIR)/ualink_dl_env \
- +incdir+$(TEST_DIR)/tb_ualink_dl_back_to_back_sys/env \
+ +incdir+$(DL_DIR)/tb/env \
  +incdir+$(SRC_DIR) \
  +incdir+$(TB_DIR)/env \
  +incdir+$(TB_DIR)/test \

@@ -20,7 +20,7 @@ package ualink_upli_env_pkg;
   `include "ualink_p2p_fwd_seqs.sv"   // [p2p] before the env that uses them
   `uvm_analysis_imp_decl(_dl_a2b)     // [dl] inputs of the env for FLITs from the DL
   `uvm_analysis_imp_decl(_dl_b2a)
-  `include "ualink_dl_tb_link.sv"     // [dl] links in place of the PL, from tb_ualink_dl_back_to_back_sys/env
+  `include "ualink_dl_tb_link.sv"     // [dl] links in place of the PL, from Data_Link_Layer/tb/env
   `include "ualink_dl_tb_cw_link.sv"
   `include "ualink_upli_basic_env.sv"
 
