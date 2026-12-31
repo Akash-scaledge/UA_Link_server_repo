@@ -162,7 +162,7 @@ comp:
 run:
 	@for seed in $(SEEDS); do \
 		echo "Running $(UVM_TEST) with SEED=$$seed"; \
-		./simv -l $(UVM_TEST)_$$seed.log \
+		./simv -l $(UVM_TEST)_$$seed.log -cm_name $(UVM_TEST)_$$seed \
 		 +ntb_random_seed=$$seed \
 		 $(RUN_OPTS); \
 	done
@@ -229,7 +229,7 @@ define TRY
 	failed=0; runs=0; \
 	try() { \
 		log=$$1_$$2_$(SEED).log; runs=$$((runs + 1)); \
-		./simv -l $$log +ntb_random_seed=$(SEED) +UVM_TESTNAME=$$2 +UVM_VERBOSITY=$(VERBOSITY) \
+		./simv -l $$log -cm_name $$1_$$2_$(SEED) +ntb_random_seed=$(SEED) +UVM_TESTNAME=$$2 +UVM_VERBOSITY=$(VERBOSITY) \
 		 +UVM_TIMEOUT=$(TIMEOUT) $(SIM_ARGS) $$4 > /dev/null 2>&1; \
 		if grep -Eq "^UVM_ERROR : +0 *$$" $$log && grep -Eq "^UVM_FATAL : +0 *$$" $$log \
 		   && grep -Eq "$$3" $$log; then echo "PASSED  $$2 ($$1)"; \
@@ -267,11 +267,21 @@ regress_inj: comp
 	$(RESULT)
 
 ###############################################################################
+# Functional coverage
+###############################################################################
+# Every run adds its bins to simv.vdb. Give all targets in one command, a new compile can
+# start simv.vdb again:
+#   make -k clean regress regress_dl_err regress_inj cov
+cov:
+	urg -dir simv.vdb -metric group -format both -report cov_report
+	@echo "Report: cov_report/dashboard.html, as text: cov_report/groups.txt and grpinfo.txt"
+
+###############################################################################
 # Clean
 ###############################################################################
 clean:
 	rm -rf simv* csrc *.log *.key *.fsdb *.vcd
-	rm -rf work vcs_compile.log
+	rm -rf work vcs_compile.log cov_report
 
 ###############################################################################
 # Help
@@ -287,6 +297,7 @@ help:
 	@echo "  make regress         Run all tests, through the DL"
 	@echo "  make regress_dl_err  Run with CRC errors on the link (DL replay)"
 	@echo "  make regress_inj     Inject every kind of UPLI and DL error, one per run"
+	@echo "  make cov             Functional coverage report, see README section 4"
 	@echo "  make clean         Cleanup"
 	@echo ""
 	@echo "Variables:"
